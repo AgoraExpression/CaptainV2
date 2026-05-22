@@ -26,7 +26,7 @@ public final class GeomindServer {
 
     private final Brain brain;
     private final Path brainFile;
-    private SemanticReactor reactor; // constraint-satisfaction voice; null until trained
+    private volatile SemanticReactor reactor; // constraint-satisfaction voice; null until trained (set on another thread)
 
     private GeomindServer(Brain brain, Path brainFile) {
         this.brain = brain;
@@ -41,12 +41,9 @@ public final class GeomindServer {
         Brain brain = Files.exists(brainFile) ? Brain.load(brainFile)
                 : new Brain(Hyperspace.DEFAULT_DIMENSION, 20260520L);
         GeomindServer app = new GeomindServer(brain, brainFile);
-        Path corpus = Files.exists(Path.of("corpus", "library.txt"))
-                ? Path.of("corpus", "library.txt") : Path.of("corpus", "enoch.txt");
-        app.trainReactor(corpus); // constraint-generation voice, if corpus present
 
-        // Bind the IPv4 wildcard (0.0.0.0) so every device on the LAN -- laptop and phones, which
-        // reach it over IPv4 -- can connect, not just IPv6 clients.
+        // Bind the IPv4 wildcard (0.0.0.0) and START FIRST so the page is reachable immediately,
+        // even while cap's reactor is still training (which takes ~15-30s on a big corpus).
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
         server.createContext("/", app::servePage);
         server.createContext("/api/chat", app::handleChat);
@@ -60,15 +57,22 @@ public final class GeomindServer {
             } catch (IOException ignored) { }
         }));
 
-        System.out.println("Captain is up.");
+        System.out.println("Captain is up (page is live now).");
         System.out.println("  this machine : http://localhost:" + port + "/");
         for (String ip : lanAddresses()) {
             System.out.println("  on your WiFi : http://" + ip + ":" + port + "/   (open this on your phone)");
         }
         System.out.println("  brain        : " + brainFile);
         System.out.println("  " + brain.stats());
-        if (app.reactor != null)
-            System.out.println("  reactor      : " + app.reactor.regionCount() + " property regions (constraint voice on)");
+
+        // Now train cap's reactor; the page is already serving, so chat warms up after this.
+        System.out.println("  warming up cap's reactor (give it ~15-30s before chatting)...");
+        Path corpus = Files.exists(Path.of("corpus", "library.txt"))
+                ? Path.of("corpus", "library.txt") : Path.of("corpus", "enoch.txt");
+        app.trainReactor(corpus);
+        System.out.println(app.reactor != null
+                ? "  reactor      : " + app.reactor.regionCount() + " property regions (cap is ready)"
+                : "  reactor      : n-gram only (no corpus found)");
         System.out.println("Ctrl-C to stop (it saves on the way out).");
     }
 
@@ -152,7 +156,8 @@ public final class GeomindServer {
         }
         if (!input.startsWith(":")) {
             brain.ingest(input); // always keep learning into the n-gram brain
-            return reactor != null ? reactorReply(input) : brain.respond(input);
+            if (reactor == null) return "cap is still warming up (training on the corpus) -- give it a few more seconds, then try again.";
+            return reactorReply(input);
         }
         String[] parts = input.split("\\s+", 2);
         String cmd = parts[0];
