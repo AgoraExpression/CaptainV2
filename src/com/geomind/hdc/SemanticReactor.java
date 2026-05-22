@@ -1,0 +1,408 @@
+package com.geomind.hdc;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Constraint-satisfaction generation: the geometry sets the boundary, fluency picks inside it.
+ *
+ * <p>Three stages, honestly assigned to the tool that fits each:</p>
+ * <ol>
+ *   <li><b>Perception/Projection</b> &mdash; words carry learned context fingerprints
+ *       ({@link SemanticMemory}); fingerprints are clustered into property <b>regions</b>
+ *       ({@link PropertyBasis}). Each word lives in a region.</li>
+ *   <li><b>Soft logic</b> &mdash; a region-transition model (which property follows which) acts as a
+ *       calibrated prior. Language transitions are statistical, not crisp, so this is counts, not a
+ *       crystal &mdash; the Tsetlin crystal is reserved for the hard, non-linear rules it actually
+ *       wins on (proven in the grammar demo).</li>
+ *   <li><b>Fluency</b> &mdash; a word trigram proposes candidates and provides local polish.</li>
+ * </ol>
+ *
+ * <p>Each step blends: candidate score = trigram fluency + region-prior (logic) &minus; a
+ * repetition penalty. The result is locally fluent, logically nudged, non-looping, and
+ * <b>explainable</b> &mdash; every choice can name the region it satisfied.</p>
+ */
+public final class SemanticReactor {
+
+    private final SemanticMemory sm;
+    private PropertyBasis regions;
+    private int K;
+    private final Map<String, Integer> wordRegion = new HashMap<>();
+    private final Map<Integer, List<String>> regionWords = new HashMap<>();
+
+    private final Map<String, Map<String, Integer>> bigram = new HashMap<>();   // w1 -> next
+    private final Map<String, Map<String, Integer>> trigram = new HashMap<>();  // "w2|w1" -> next
+    private final Map<Integer, int[]> regionBi = new HashMap<>();               // r1 -> counts[K]
+    private final Map<String, Hypervector> field = new HashMap<>();             // word -> fingerprint
+    private final Map<String, int[]> learned = new HashMap<>();                 // OOV words learned live
+    private int[] wake;                                                          // the field / "thick of now"
+    private int[] regionFreq;
+
+    public SemanticReactor(SemanticMemory sm) { this.sm = sm; }
+
+    public void build(List<String> tokens, double joinThreshold) {
+        regions = new PropertyBasis(sm.dimension(), joinThreshold);
+        for (String w : sm.vocabulary()) regions.observe(sm.fingerprint(w));
+        regions.coalesce(0.60, 6); // sharpen: merge near-duplicate regions, fold singletons
+        K = regions.size();
+        for (String w : sm.vocabulary()) {
+            int r = argmaxRegion(sm.fingerprint(w));
+            wordRegion.put(w, r);
+            regionWords.computeIfAbsent(r, k -> new ArrayList<>()).add(w);
+            field.put(w, sm.fingerprint(w));
+        }
+        regionFreq = new int[K];
+
+        for (int i = 0; i < tokens.size(); i++) {
+            String w = tokens.get(i);
+            Integer r = wordRegion.get(w);
+            if (r != null) regionFreq[r]++;
+            if (i >= 1) {
+                bigram.computeIfAbsent(tokens.get(i - 1), k -> new HashMap<>()).merge(w, 1, Integer::sum);
+                Integer r1 = wordRegion.get(tokens.get(i - 1));
+                if (r != null && r1 != null) regionBi.computeIfAbsent(r1, k -> new int[K])[r]++;
+            }
+            if (i >= 2) {
+                trigram.computeIfAbsent(tokens.get(i - 2) + "|" + tokens.get(i - 1),
+                        k -> new HashMap<>()).merge(w, 1, Integer::sum);
+            }
+        }
+    }
+
+    public int regionCount() { return K; }
+    public List<String> wordsIn(int r) { return regionWords.getOrDefault(r, List.of()); }
+    public int regionOf(String w) { return wordRegion.getOrDefault(w, -1); }
+
+    /**
+     * Dreaming / consolidation: fold fragmented regions (fewer than {@code minMembers} words) into
+     * their nearest coherent neighbour, then rebuild the transition statistics. This is the offline
+     * pass that sharpens the map &mdash; replay-style cleanup, no new data. Returns regions before
+     * and the count of substantive regions after.
+     */
+    public int[] consolidate(int minMembers) {
+        int before = K;
+        List<Integer> big = new ArrayList<>();
+        for (int r = 0; r < K; r++) if (regionWords.getOrDefault(r, List.of()).size() >= minMembers) big.add(r);
+        if (big.isEmpty()) return new int[]{before, before};
+
+        int[] remap = new int[K];
+        for (int r = 0; r < K; r++) {
+            if (regionWords.getOrDefault(r, List.of()).size() >= minMembers) { remap[r] = r; continue; }
+            int nearest = big.get(0); double bestSim = Double.NEGATIVE_INFINITY;
+            for (int b : big) {
+                double s = regions.prototype(r).similarity(regions.prototype(b));
+                if (s > bestSim) { bestSim = s; nearest = b; }
+            }
+            remap[r] = nearest;
+        }
+
+        Map<String, Integer> newWordRegion = new HashMap<>();
+        for (Map.Entry<String, Integer> e : wordRegion.entrySet()) newWordRegion.put(e.getKey(), remap[e.getValue()]);
+        wordRegion.clear(); wordRegion.putAll(newWordRegion);
+        regionWords.clear();
+        for (Map.Entry<String, Integer> e : wordRegion.entrySet())
+            regionWords.computeIfAbsent(e.getValue(), k -> new ArrayList<>()).add(e.getKey());
+
+        int[] newFreq = new int[K];
+        for (int r = 0; r < K; r++) newFreq[remap[r]] += regionFreq[r];
+        regionFreq = newFreq;
+        Map<Integer, int[]> newBi = new HashMap<>();
+        for (Map.Entry<Integer, int[]> e : regionBi.entrySet()) {
+            int[] dst = newBi.computeIfAbsent(remap[e.getKey()], k -> new int[K]);
+            int[] src = e.getValue();
+            for (int r = 0; r < K; r++) dst[remap[r]] += src[r];
+        }
+        regionBi.clear(); regionBi.putAll(newBi);
+        return new int[]{before, big.size()};
+    }
+
+    /** Generate a continuation of the seed (no input grounding). */
+    public String generate(List<String> seed, int n) {
+        return roll(new ArrayList<>(seed), n, java.util.Set.of(), java.util.Set.of(), null);
+    }
+
+    /**
+     * Respond to an input, grounded in it. First Captain LEARNS any unknown words from their
+     * neighbours (Active Learner / transient clusters), so even a word it had never seen can steer
+     * the reply once you've used it in context. Known + freshly-learned content words define a focus
+     * (expanded by Attention) and a topic <b>anchor</b> vector; generation is seeded from the topic
+     * and, at <i>every</i> step, biased toward the anchor (Recursive Conductor) so it does not drift.
+     */
+    public String respond(List<String> input, int n) {
+        learn(input); // active learning: unknown words pick up geometry from their neighbours
+
+        List<String> content = new ArrayList<>();
+        for (String w : input) if (regionFor(w) >= 0) content.add(w);
+        if (content.isEmpty()) return null;          // nothing known/learned to ground on -> abstain
+        // THE FIELD ("thick of now"): a leaky integrator. Decay the wake (w -= w>>1, one shift), then
+        // drop this turn's concepts in. sign(wake) is the live field vector -- recent turns linger and
+        // interfere, so the reply carries the CURRENT of the conversation, not just the last line.
+        if (wake == null) wake = new int[sm.dimension()];
+        for (int b = 0; b < wake.length; b++) wake[b] -= wake[b] >> 1;          // decay toward zero
+        for (String w : content) {
+            Hypervector f = fingerprintFor(w);
+            if (f != null) for (int b = 0; b < wake.length; b++) wake[b] += f.getBit(b) ? 6 : -6;
+        }
+        Hypervector fieldVec = signOf(wake);
+
+        java.util.Set<Integer> focus = new java.util.HashSet<>();
+        for (String w : content) focus.add(regionFor(w));
+        // non-local bridging: concepts that resonate with the whole FIELD (not just this line) light up
+        for (Attention.Hit h : Attention.topK(fieldVec, field, 8)) {
+            Integer r = wordRegion.get(h.name());
+            if (r != null) focus.add(r);
+        }
+        String w1 = content.get(content.size() - 1);
+        String w2 = content.size() >= 2 ? content.get(content.size() - 2) : "the";
+        // only words taught this turn (present in input and learned, not from the corpus) may surface
+        java.util.Set<String> active = new java.util.HashSet<>();
+        for (String w : input) if (!wordRegion.containsKey(w) && learned.containsKey(w)) active.add(w);
+        return roll(new ArrayList<>(List.of(w2, w1)), n, active, focus, fieldVec);
+    }
+
+    /**
+     * What CONCEPTS the conversational field is resonating with (the non-local bridge). Common glue
+     * words are skipped from the readout only -- they're geometrically central so they'd always win,
+     * but they aren't concepts. The geometry itself is untouched.
+     */
+    public java.util.List<String> fieldResonance(int k) {
+        if (wake == null) return java.util.List.of();
+        Hypervector fieldVec = signOf(wake);
+        java.util.List<String> out = new ArrayList<>();
+        for (Attention.Hit h : Attention.topK(fieldVec, field, 80)) {
+            if (sm.frequency(h.name()) > 120) continue; // skip function/common words in the readout
+            out.add(h.name());
+            if (out.size() >= k) break;
+        }
+        return out;
+    }
+
+    private String roll(List<String> out, int n, java.util.Set<String> activeLearned,
+                        java.util.Set<Integer> focus, Hypervector anchor) {
+        int start = out.size();
+        Deque<String> recent = new ArrayDeque<>();
+        java.util.Set<String> usedBigrams = new java.util.HashSet<>();
+        java.util.Set<String> spentLearned = new java.util.HashSet<>(); // emit a learned word at most once
+        for (int step = 0; step < n; step++) {
+            String w1 = out.get(out.size() - 1);
+            String w2 = out.size() >= 2 ? out.get(out.size() - 2) : w1;
+            String next = choose(w2, w1, recent, usedBigrams, spentLearned, activeLearned, focus, anchor);
+            if (next == null) break;
+            out.add(next);
+            usedBigrams.add(w1 + "|" + next);
+            if (learned.containsKey(next)) spentLearned.add(next);
+            recent.addLast(next);
+            if (recent.size() > 8) recent.removeFirst();   // wider window than before
+        }
+        return String.join(" ", out.subList(focus.isEmpty() && anchor == null ? start : 0, out.size()));
+    }
+
+    /** Active Learner: an unknown word inherits a fingerprint from its (known/learned) neighbours. */
+    private void learn(List<String> input) {
+        for (int i = 0; i < input.size(); i++) {
+            String t = input.get(i);
+            if (wordRegion.containsKey(t)) continue;            // already known from the corpus
+            List<Hypervector> nb = new ArrayList<>();
+            for (int o = -2; o <= 2; o++) {
+                if (o == 0) continue;
+                int j = i + o;
+                if (j < 0 || j >= input.size()) continue;
+                Hypervector f = fingerprintFor(input.get(j));
+                if (f != null) nb.add(f);
+            }
+            if (nb.isEmpty()) continue;
+            Hypervector ctx = nb.size() == 1 ? nb.get(0) : Hypervector.bundle(nb.toArray(new Hypervector[0]));
+            int[] tal = learned.computeIfAbsent(t, k -> new int[sm.dimension()]);
+            for (int b = 0; b < sm.dimension(); b++) tal[b] += ctx.getBit(b) ? 1 : -1;
+        }
+    }
+
+    public int learnedCount() { return learned.size(); }
+
+    /**
+     * Persist the learned (conversation-taught) structure so it survives a restart. We don't store
+     * "memory" elsewhere -- we serialize the geometric structure that IS the memory and rebuild it.
+     */
+    public void saveLearned(java.nio.file.Path file) {
+        try (java.io.DataOutputStream o = new java.io.DataOutputStream(
+                new java.io.BufferedOutputStream(java.nio.file.Files.newOutputStream(file)))) {
+            o.writeInt(sm.dimension());
+            o.writeInt(learned.size());
+            for (Map.Entry<String, int[]> e : learned.entrySet()) {
+                o.writeUTF(e.getKey());
+                for (int v : e.getValue()) o.writeInt(v);
+            }
+        } catch (java.io.IOException ignored) { }
+    }
+
+    public void loadLearned(java.nio.file.Path file) {
+        if (!java.nio.file.Files.exists(file)) return;
+        try (java.io.DataInputStream in = new java.io.DataInputStream(
+                new java.io.BufferedInputStream(java.nio.file.Files.newInputStream(file)))) {
+            int d = in.readInt();
+            if (d != sm.dimension()) return;
+            int n = in.readInt();
+            for (int i = 0; i < n; i++) {
+                String w = in.readUTF();
+                int[] t = new int[d];
+                for (int b = 0; b < d; b++) t[b] = in.readInt();
+                learned.put(w, t);
+            }
+        } catch (java.io.IOException ignored) { }
+    }
+
+    private Hypervector fingerprintFor(String w) {
+        Hypervector f = field.get(w);
+        if (f != null) return f;
+        int[] t = learned.get(w);
+        return t == null ? null : signOf(t);
+    }
+
+    private int regionFor(String w) {
+        Integer r = wordRegion.get(w);
+        if (r != null) return r;
+        Hypervector f = fingerprintFor(w);
+        return f == null ? -1 : argmaxRegion(f);
+    }
+
+    private Hypervector signOf(int[] t) {
+        long[] w = new long[sm.dimension() / 64];
+        for (int i = 0; i < t.length; i++) if (t[i] >= 0) w[i >>> 6] |= (1L << (i & 63));
+        return Hypervector.of(sm.dimension(), w);
+    }
+
+    private Hypervector bundleFingerprints(List<String> words) {
+        List<Hypervector> fps = new ArrayList<>();
+        for (String w : words) { Hypervector f = fingerprintFor(w); if (f != null) fps.add(f); }
+        if (fps.isEmpty()) return null;
+        return fps.size() == 1 ? fps.get(0) : Hypervector.bundle(fps.toArray(new Hypervector[0]));
+    }
+
+    /** Why the next word: the fluency candidates, the expected region, and the winner. */
+    public String explain(String w2, String w1) {
+        Map<String, Integer> cand = candidates(w2, w1);
+        int[] prior = regionPrior(w2, w1);
+        int expect = argmax(prior);
+        List<String> region = wordsIn(expect);
+        String members = region.isEmpty() ? "(none)" :
+                String.join(", ", region.subList(0, Math.min(6, region.size())));
+        String pick = choose(w2, w1, new ArrayDeque<>(), new java.util.HashSet<>(), new java.util.HashSet<>(), new java.util.HashSet<>(), java.util.Set.of(), null);
+        return String.format("after '%s %s': %d fluent options; logic expects region %d {%s}; chose '%s' (region %d)",
+                w2, w1, cand.size(), expect, members, pick, regionOf(pick));
+    }
+
+    /** Held-out: predict the next region from the previous one. top-1, top-3, and majority baseline. */
+    public double[] evaluate(List<String> tokens) {
+        int top1 = 0, top3 = 0, base = 0, total = 0;
+        int majority = argmax(regionFreq);
+        for (int i = 1; i < tokens.size(); i++) {
+            Integer r = wordRegion.get(tokens.get(i));
+            Integer r1 = wordRegion.get(tokens.get(i - 1));
+            if (r == null || r1 == null) continue;
+            int[] dist = regionBi.getOrDefault(r1, new int[K]);
+            int pred = argmax(dist);
+            int[] top = top3(dist);
+            if (pred == r) top1++;
+            if (top[0] == r || top[1] == r || top[2] == r) top3++;
+            if (majority == r) base++;
+            total++;
+        }
+        return new double[]{ frac(top1, total), frac(top3, total), frac(base, total) };
+    }
+
+    // ----- internals -------------------------------------------------------------------------
+
+    private String choose(String w2, String w1, Deque<String> recent, java.util.Set<String> usedBigrams,
+                          java.util.Set<String> spentLearned, java.util.Set<String> activeLearned,
+                          java.util.Set<Integer> focus, Hypervector anchor) {
+        Map<String, Integer> cand = new HashMap<>(candidates(w2, w1));
+        // only learned words actually mentioned THIS turn may be spoken (each at most once)
+        for (String lw : activeLearned)
+            if (!cand.containsKey(lw) && !spentLearned.contains(lw)) cand.put(lw, 2);
+        if (cand.isEmpty()) return null;
+
+        int maxCount = 1; for (int v : cand.values()) maxCount = Math.max(maxCount, v);
+        int[] prior = regionPrior(w2, w1);
+        int maxPrior = 1; for (int v : prior) maxPrior = Math.max(maxPrior, v);
+        int rPrev = regionFor(w1);
+        int[] legalFrom = (rPrev >= 0) ? regionBi.get(rPrev) : null; // CCG-lite: attested successors
+
+        String best = null; double bestScore = Double.NEGATIVE_INFINITY;
+        for (Map.Entry<String, Integer> e : cand.entrySet()) {
+            String c = e.getKey();
+            double fluency = (double) e.getValue() / maxCount;          // normalized [0,1] -- caps frequency
+            int r = regionFor(c);
+            double logic = (r >= 0) ? (double) prior[r] / maxPrior : 0;  // normalized [0,1]
+            double anchorTerm = 0;
+            if (anchor != null) {
+                Hypervector f = fingerprintFor(c);
+                if (f != null) anchorTerm = clamp01((f.similarity(anchor) - 0.5) / 0.25); // 0.5->0, 0.75->1
+            }
+            double score = 1.0 * fluency + 1.3 * anchorTerm + 0.4 * logic;
+            if (!focus.isEmpty() && r >= 0 && focus.contains(r)) score += 0.3;
+            // CCG-lite: gently penalize a category transition the corpus never attested (soft, no funnel)
+            boolean illegal = legalFrom != null && r >= 0 && legalFrom[r] == 0;
+            if (illegal) score -= 0.8;
+            if (recent.contains(c)) score -= 3.0;                        // word-level anti-repeat
+            if (usedBigrams.contains(w1 + "|" + c)) score -= 4.0;        // multi-word anti-repeat
+            if (score > bestScore) { bestScore = score; best = c; }
+        }
+        return best;
+    }
+
+    private boolean relevant(String lw, java.util.Set<Integer> focus, Hypervector anchor) {
+        Hypervector f = fingerprintFor(lw);
+        if (f == null) return false;
+        if (anchor != null && f.similarity(anchor) > 0.55) return true;
+        return focus.contains(argmaxRegion(f));
+    }
+
+    private static double clamp01(double x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
+
+    /** Fluency proposal: trigram, backing off to bigram, then to the commonest words. */
+    private Map<String, Integer> candidates(String w2, String w1) {
+        Map<String, Integer> tri = trigram.get(w2 + "|" + w1);
+        if (tri != null && !tri.isEmpty()) return tri;
+        Map<String, Integer> bi = bigram.get(w1);
+        if (bi != null && !bi.isEmpty()) return bi;
+        Map<String, Integer> any = new HashMap<>();
+        int seen = 0;
+        for (String w : sm.vocabulary()) { any.put(w, sm.frequency(w)); if (++seen >= 50) break; }
+        return any;
+    }
+
+    private int[] regionPrior(String w2, String w1) {
+        Integer r1 = wordRegion.get(w1);
+        if (r1 != null && regionBi.containsKey(r1)) return regionBi.get(r1);
+        return regionFreq != null ? regionFreq : new int[K];
+    }
+
+    private int argmaxRegion(Hypervector v) {
+        int best = 0; double bestSim = Double.NEGATIVE_INFINITY;
+        for (int p = 0; p < regions.size(); p++) {
+            double s = v.similarity(regions.prototype(p));
+            if (s > bestSim) { bestSim = s; best = p; }
+        }
+        return best;
+    }
+
+    private static int argmax(int[] a) {
+        int best = 0; for (int i = 1; i < a.length; i++) if (a[i] > a[best]) best = i; return best;
+    }
+
+    private static int[] top3(int[] a) {
+        int a0 = -1, a1 = -1, a2 = -1;
+        for (int i = 0; i < a.length; i++) {
+            if (a0 < 0 || a[i] > a[a0]) { a2 = a1; a1 = a0; a0 = i; }
+            else if (a1 < 0 || a[i] > a[a1]) { a2 = a1; a1 = i; }
+            else if (a2 < 0 || a[i] > a[a2]) { a2 = i; }
+        }
+        return new int[]{ a0, a1 < 0 ? a0 : a1, a2 < 0 ? a0 : a2 };
+    }
+
+    private static double frac(int n, int d) { return d == 0 ? 0 : (double) n / d; }
+}
