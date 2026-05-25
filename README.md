@@ -9,6 +9,28 @@ This is the seed. It is small enough to read in one sitting and understand compl
 **Run it:** double-click the **Captain** shortcut on your desktop, or type `cap` in any
 terminal — both spin up the chat and open it in your browser.
 
+## Measured results (single CPU, no GPU)
+
+| Property | Result |
+|----------|--------|
+| Quasi-orthogonality of 10,240-bit atoms | mean **0.5000**, sd **0.0049** (theory 1/(2√D)) |
+| Cleanup recall, 20,000 stored symbols, 45% bit-noise | **100%** |
+| Superposition: distinct concepts in one vector | **128** at 100% (256 → 94%) |
+| Sequence depth (permutation-encoded, one vector) | **16** at 100% per-slot |
+| Analogy "dollar:USA :: ?:Mexico" (geometry only) | **peso** (0.628 vs 0.500 noise) |
+| Tsetlin Machine on XOR (perceptron-impossible) | **100%**, rules printed in English |
+| Resonator factorization | **100%** ≤4 factors; degrades past (spin-glass wall) |
+| Reactor proof: held-out generalization to **novel words** | n-gram **44%** → Resonator→Tsetlin **100%** |
+| Sequence-grammar (XOR-parity), learned-basis, novel words | **100%** (counter pinned at ~50%) |
+| Distributional learning | discovers grammar **unsupervised** (modals/pronouns cluster) |
+| FCA on 330k-word corpus | 3,809 words → **33** coalesced regions, multi-membership |
+| Throughput | ~**1.1M** binds/sec, ~**3.1M** similarities/sec |
+
+Honest limits: the voice is locally-fluent n-gram-grade prose (cosmetically sentence-shaped),
+not an LLM; `permute` is the one slow primitive (~7K/sec, O(D)); the field's non-local concept
+bridge is partly masked by glue words; persistence currently covers conversation-learned concepts
+(corpus knowledge is re-derived from the seed text at boot).
+
 ## The idea
 
 Every concept, role, value, and record is a **hypervector**: a string of 10,240 bits.
