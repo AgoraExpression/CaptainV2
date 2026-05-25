@@ -6,8 +6,12 @@ high-dimensional binary space; reasoning is geometry.
 
 This is the seed. It is small enough to read in one sitting and understand completely.
 
-**Run it:** double-click the **Captain** shortcut on your desktop, or type `cap` in any
-terminal — both spin up the chat and open it in your browser.
+**Run it (pure CLI — clone and go):** type **`allaboardcaptain`** in a terminal. cap wakes up,
+you chat in the terminal, and you say **`byecap`** to leave (it saves on the way out). No browser,
+no server, no network — just a JDK 17+. Commands inside the chat: `:why <words>` `:field` `:dream`
+`:gen <seed>` `:stats`.
+
+*(Prefer a browser? `cap` or the desktop **Captain** shortcut still serve the web chat, phone-reachable on your WiFi.)*
 
 ## Measured results (single CPU, no GPU)
 
@@ -81,7 +85,8 @@ A bundled JDK is included so nothing else is required.
 ```cmd
 build.cmd     :: compiles src/ -> bin/
 run.cmd       :: runs the dollar-of-Mexico demo
-talk.cmd      :: opens the interactive shell  <-- talk to it
+allaboardcaptain.cmd :: pure-CLI chat with cap  <-- talk to it (say "byecap" to leave)
+talk.cmd      :: the older interactive shell (n-gram brain)
 web.cmd       :: serves the browser chat UI on http://localhost:8088/  (phone too)
 allow-web.cmd :: opens firewall port 8088 for phone access (run once, as admin)
 sdm.cmd       :: sparse distributed memory: denoising + capacity demo
