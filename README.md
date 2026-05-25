@@ -6,12 +6,10 @@ high-dimensional binary space; reasoning is geometry.
 
 This is the seed. It is small enough to read in one sitting and understand completely.
 
-**Run it (pure CLI — clone and go):** type **`allaboardcaptain`** in a terminal. cap wakes up,
-you chat in the terminal, and you say **`byecap`** to leave (it saves on the way out). No browser,
-no server, no network — just a JDK 17+. Commands inside the chat: `:why <words>` `:field` `:dream`
-`:gen <seed>` `:stats`.
-
-*(Prefer a browser? `cap` or the desktop **Captain** shortcut still serve the web chat, phone-reachable on your WiFi.)*
+**Run it (pure CLI — clone and go):** type **`allaboardcaptain`** in a terminal (or double-click the
+desktop **Captain** shortcut). cap wakes up, you chat in the terminal, and you say **`byecap`** to
+leave (it saves on the way out). No browser, no server, no network — just a JDK 17+. Commands inside
+the chat: `:why <words>` `:field` `:dream` `:gen <seed>` `:stats`.
 
 ## Measured results (single CPU, no GPU)
 
@@ -87,8 +85,6 @@ build.cmd     :: compiles src/ -> bin/
 run.cmd       :: runs the dollar-of-Mexico demo
 allaboardcaptain.cmd :: pure-CLI chat with cap  <-- talk to it (say "byecap" to leave)
 talk.cmd      :: the older interactive shell (n-gram brain)
-web.cmd       :: serves the browser chat UI on http://localhost:8088/  (phone too)
-allow-web.cmd :: opens firewall port 8088 for phone access (run once, as admin)
 sdm.cmd       :: sparse distributed memory: denoising + capacity demo
 tsetlin.cmd   :: Tsetlin Machine: learns AND + XOR concepts, prints the rules
 resonator.cmd :: Resonator Network: factor a bound product back into its atoms
@@ -100,14 +96,6 @@ captain.cmd   :: Full reactor session: perceive -> project -> reason -> speak ->
 fca.cmd       :: Multi-membership + Boolean concept lattice (FCA) over learned regions
 probe.cmd     :: Substrate/capacity/throughput diagnostics
 ```
-
-### Talking to it from a browser (web.cmd)
-
-`web.cmd` starts a dependency-free local web server (JDK built-in `com.sun.net.httpserver`)
-on port 8088 and prints both a `localhost` URL and a LAN URL you can open from your phone on
-the same WiFi. The page is a self-contained CRT-styled chat; the same surface as the shell
-(plain text learns + replies; `:`commands work). The brain persists to `brain.bin` and saves
-on Ctrl-C.
 
 ### Talking to it (the living shell)
 
@@ -165,7 +153,8 @@ java -cp bin com.geomind.hdc.Demo [dimension] [seed]
 - `SparseDistributedMemory`, `SdmDemo` — Kanerva content-addressable memory: denoising recall
   and graceful capacity in a fixed-size store (`sdm.cmd`). Not yet wired into the Brain;
   the natural next step is to use it as the Brain's recall layer at scale.
-- `GeomindServer` — browser interface over the Brain (`web.cmd`), pure JDK HTTP server.
+- `Captain` — the pure-CLI chat (`allaboardcaptain.cmd`): boots cap, runs the reactor loop in the
+  terminal, `byecap` to leave. No browser, no server, no network.
 - `TsetlinMachine`, `TsetlinDemo` — Boolean-logic learning (Granmo): clauses of literals, voted by
   Tsetlin automata, trained with Type I/II feedback. Pure integer/bitwise, interpretable, learns
   non-linear concepts (proves XOR, which a single-layer perceptron cannot). The learning organ
