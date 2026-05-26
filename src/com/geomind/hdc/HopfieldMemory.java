@@ -21,10 +21,14 @@ public final class HopfieldMemory {
 
     private final int dimension;
     private final List<byte[]> patterns = new ArrayList<>(); // stored attractors, bipolar (+1/-1)
+    private final List<Double> weights = new ArrayList<>();   // basin depth (lateral inhibition for big hubs)
 
     public HopfieldMemory(int dimension) { this.dimension = dimension; }
 
-    public void store(Hypervector v) { patterns.add(bipolar(v)); }
+    public void store(Hypervector v) { store(v, 1.0); }
+
+    /** Store an attractor with a basin-depth weight (&lt;1 = shallow, to inhibit oversized hub basins). */
+    public void store(Hypervector v, double weight) { patterns.add(bipolar(v)); weights.add(weight); }
 
     public int size() { return patterns.size(); }
 
@@ -51,8 +55,8 @@ public final class HopfieldMemory {
             }
             boolean changed = false;
             for (int i = 0; i < dimension; i++) {
-                long h = 0;
-                for (int p = 0; p < patterns.size(); p++) h += overlap[p] * patterns.get(p)[i];
+                double h = 0;
+                for (int p = 0; p < patterns.size(); p++) h += weights.get(p) * overlap[p] * patterns.get(p)[i];
                 byte ns = (byte) (h >= 0 ? 1 : -1);
                 if (ns != s[i]) { s[i] = ns; changed = true; }
             }

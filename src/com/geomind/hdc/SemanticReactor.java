@@ -74,9 +74,15 @@ public final class SemanticReactor {
             }
         }
 
-        // V2 deliberation: the region prototypes ARE the coherent "thoughts" the mind can settle into.
+        // V2 deliberation: region prototypes are the coherent "thoughts" the mind can settle into.
+        // Size-inhibition: oversized hub regions get SHALLOW basins, so a surprisal-weighted field
+        // can settle into specific topical valleys instead of the structural centre. (Pairs with the
+        // surprisal field weighting in respond(): one makes the field topical, this clears the sink.)
         thoughtSpace = new HopfieldMemory(sm.dimension());
-        for (int p = 0; p < K; p++) thoughtSpace.store(regions.prototype(p));
+        for (int p = 0; p < K; p++) {
+            int size = regionWords.getOrDefault(p, List.of()).size();
+            thoughtSpace.store(regions.prototype(p), 1.0 / Math.sqrt(Math.max(1, size)));
+        }
     }
 
     /** Human-readable trace of the last deliberation (what it settled on, how hard it thought). */
@@ -161,7 +167,11 @@ public final class SemanticReactor {
         for (int b = 0; b < wake.length; b++) wake[b] -= wake[b] >> 1;          // decay toward zero
         for (String w : content) {
             Hypervector f = fingerprintFor(w);
-            if (f != null) for (int b = 0; b < wake.length; b++) wake[b] += f.getBit(b) ? 6 : -6;
+            if (f == null) continue;
+            // SURPRISAL weighting: rare/topical words (knights, soul) get mass; common glue (the, and)
+            // loses gravitational pull -- so the field points at the TOPIC, not the structural centre.
+            int wt = (int) Math.max(1, Math.round(30.0 / Math.sqrt(sm.frequency(w) + 1.0)));
+            for (int b = 0; b < wake.length; b++) wake[b] += f.getBit(b) ? wt : -wt;
         }
         Hypervector fieldVec = signOf(wake);
 
