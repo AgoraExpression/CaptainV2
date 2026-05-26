@@ -94,8 +94,10 @@ public final class Captain {
                     int[] ba = reactor.consolidate(4);
                     return String.format("dreamed: %d regions -> %d substantive", ba[0], ba[1]);
                 }
+                case ":mind":
+                    return reactor == null ? "(reactor not loaded)" : reactor.deliberation();
                 case ":help":
-                    return "commands: :why :field :dream :gen :stats  --  say byecap to leave";
+                    return "commands: :why :mind :field :dream :gen :stats  --  say byecap to leave";
                 default:
                     return "unknown command: " + cmd;
             }

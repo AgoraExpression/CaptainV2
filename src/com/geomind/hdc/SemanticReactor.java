@@ -41,6 +41,8 @@ public final class SemanticReactor {
     private final Map<String, int[]> learned = new HashMap<>();                 // OOV words learned live
     private int[] wake;                                                          // the field / "thick of now"
     private int[] regionFreq;
+    private HopfieldMemory thoughtSpace;                                         // V2: attractors = region prototypes
+    private double lastSurprise; private int lastIters = -1; private int lastSettledRegion = -1;
 
     public SemanticReactor(SemanticMemory sm) { this.sm = sm; }
 
@@ -71,6 +73,20 @@ public final class SemanticReactor {
                         k -> new HashMap<>()).merge(w, 1, Integer::sum);
             }
         }
+
+        // V2 deliberation: the region prototypes ARE the coherent "thoughts" the mind can settle into.
+        thoughtSpace = new HopfieldMemory(sm.dimension());
+        for (int p = 0; p < K; p++) thoughtSpace.store(regions.prototype(p));
+    }
+
+    /** Human-readable trace of the last deliberation (what it settled on, how hard it thought). */
+    public String deliberation() {
+        if (lastSettledRegion < 0) return "(nothing settled yet -- say something first)";
+        List<String> w = wordsIn(lastSettledRegion);
+        String members = w.isEmpty() ? "(empty)" : String.join(", ", w.subList(0, Math.min(5, w.size())));
+        return String.format("settled on region %d {%s} in %d iterations (surprise %.2f -- %s)",
+                lastSettledRegion, members, lastIters, lastSurprise,
+                lastSurprise > 0.45 ? "novel: deep deliberation" : "familiar: quick");
     }
 
     public int regionCount() { return K; }
@@ -149,8 +165,23 @@ public final class SemanticReactor {
         }
         Hypervector fieldVec = signOf(wake);
 
+        // V2 DELIBERATION: settle the turbulent field into a coherent attractor BEFORE speaking.
+        // Surprise (novelty vs known regions) modulates how long it thinks -- more surprise, deeper
+        // settling. This is the step that turns reaction into a decided intent and kills token drift.
+        if (thoughtSpace != null && thoughtSpace.size() > 0) {
+            List<Hypervector> protos = new ArrayList<>();
+            for (int p = 0; p < K; p++) protos.add(regions.prototype(p));
+            lastSurprise = Homeostat.surprise(fieldVec, protos);
+            int iters = 4 + (int) Math.round(lastSurprise * 40); // ~4 (familiar) .. ~24 (very novel)
+            HopfieldMemory.Settled s = thoughtSpace.settle(fieldVec, iters);
+            fieldVec = s.state();                 // generate against the SETTLED intent
+            lastIters = s.iterations();
+            lastSettledRegion = argmaxRegion(fieldVec);
+        }
+
         java.util.Set<Integer> focus = new java.util.HashSet<>();
         for (String w : content) focus.add(regionFor(w));
+        if (lastSettledRegion >= 0) focus.add(lastSettledRegion); // commit to the deliberated topic
         // non-local bridging: concepts that resonate with the whole FIELD (not just this line) light up
         for (Attention.Hit h : Attention.topK(fieldVec, field, 8)) {
             Integer r = wordRegion.get(h.name());
