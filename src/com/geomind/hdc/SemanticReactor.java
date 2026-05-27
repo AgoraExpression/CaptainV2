@@ -50,6 +50,9 @@ public final class SemanticReactor {
     private Chunks chunks;                                                        // chunk organ: emit recurring phrases intact (+6.4 attested-trigram)
     private Parser parser;                                                        // unsupervised parser: head/dep structure for the intent field
     private boolean useParserField = true;                                        // toggle structural head-weighting (for A/B)
+    private boolean useWorkspace = true;                                          // GWT functional: winner re-weights generation
+    private double wsAnchorScale = 1.0, wsFocusBoost = 0.3;                        // per-turn modulation set by the workspace winner
+    private String lastBroadcast = "none";
     private DialogueAct.Act lastAct = DialogueAct.Act.STATEMENT;                 // dialogue-act organ: last input's act
     private int lastContentCount = 0;                                            // semantic-field organ: grounded content words last turn
 
@@ -145,19 +148,50 @@ public final class SemanticReactor {
      * suppressed). This doesn't predict better -- it makes the organs' competition explicit and lets
      * the dominant one steer, which is the integration/interpretability win. Returns the trace.
      */
-    public String workspace() {
-        double dlg = lastAct == DialogueAct.Act.QUESTION ? 0.90 : lastAct == DialogueAct.Act.GREETING ? 0.70 : 0.20;
-        double attn = Math.min(1.0, lastSurprise * 2.0);              // surprise -> grounding/attention drive
-        double delib = lastSettledRegion >= 0 ? 0.50 : 0.0;           // deliberation engaged
-        double sem = Math.min(1.0, lastContentCount / 5.0);           // semantic field strength
-        double gram = syntax != null ? 0.40 : 0.0;                    // grammar constraint available
-        String[] names = {"dialogue-act", "attention", "deliberation", "semantic-field", "grammar"};
-        double[] bids = {dlg, attn, delib, sem, gram};
+    private static final String[] WS_NAMES = {"dialogue-act", "attention", "deliberation", "semantic-field", "grammar"};
+
+    /** Compute the organ salience bids into {@code bids} and return the winning index (the coalition
+     *  that ignites). Shared by the {@code :workspace} read-out and the functional modulation. */
+    private int wsBids(double[] bids) {
+        bids[0] = lastAct == DialogueAct.Act.QUESTION ? 0.90 : lastAct == DialogueAct.Act.GREETING ? 0.70 : 0.20;
+        bids[1] = Math.min(1.0, lastSurprise * 2.0);              // surprise -> grounding/attention drive
+        bids[2] = lastSettledRegion >= 0 ? 0.50 : 0.0;            // deliberation engaged
+        bids[3] = Math.min(1.0, lastContentCount / 5.0);          // semantic field strength
+        bids[4] = (parser != null || syntax != null) ? 0.40 : 0.0;
         int win = 0; for (int i = 1; i < bids.length; i++) if (bids[i] > bids[win]) win = i;
-        StringBuilder sb = new StringBuilder("workspace bids:");
-        for (int i = 0; i < names.length; i++) sb.append(String.format("  [%s %.2f]", names[i], bids[i]));
-        return sb.append(String.format("%n   BROADCAST: %s wins -> steers this turn", names[win])).toString();
+        return win;
     }
+
+    /**
+     * GLOBAL WORKSPACE (Baars/Dehaene), FUNCTIONAL. Each organ bids for control of the turn; the winning
+     * coalition "ignites" and is broadcast, and that broadcast actually re-weights generation
+     * ({@link #applyWorkspace}): a dialogue-act win commits harder to the answer topic, a semantic-field
+     * win holds generation nearer the topical intent, an attention win holds near the grounded state.
+     * The {@code :workspace} read-out reports the same bids for transparency.
+     */
+    public String workspace() {
+        double[] bids = new double[5]; int win = wsBids(bids);
+        StringBuilder sb = new StringBuilder("workspace bids:");
+        for (int i = 0; i < WS_NAMES.length; i++) sb.append(String.format("  [%s %.2f]", WS_NAMES[i], bids[i]));
+        return sb.append(String.format("%n   BROADCAST: %s wins -> steers this turn (functional)", WS_NAMES[win])).toString();
+    }
+
+    /** Apply the winning organ's broadcast as per-turn generation modulation. */
+    private void applyWorkspace() {
+        wsAnchorScale = 1.0; wsFocusBoost = 0.3;                   // defaults (= workspace off)
+        if (!useWorkspace) { lastBroadcast = "off"; return; }
+        double[] bids = new double[5]; int win = wsBids(bids);
+        switch (win) {
+            case 0 -> wsFocusBoost = 0.6;   // dialogue-act: commit harder to the answer's topic region
+            case 1 -> wsAnchorScale = 1.4;  // attention/surprise: hold near the grounded intent
+            case 3 -> wsAnchorScale = 1.6;  // semantic-field: stay near the topical intent
+            default -> { /* deliberation / grammar: defaults */ }
+        }
+        lastBroadcast = WS_NAMES[win];
+    }
+
+    public void setUseWorkspace(boolean on) { useWorkspace = on; if (!on) { wsAnchorScale = 1.0; wsFocusBoost = 0.3; } }
+    public String lastBroadcast() { return lastBroadcast; }
 
     /**
      * Dreaming / consolidation: fold fragmented regions (fewer than {@code minMembers} words) into
@@ -287,6 +321,8 @@ public final class SemanticReactor {
             }
         }
         lastAct = act;
+        // GLOBAL WORKSPACE (functional): the winning organ's broadcast re-weights this turn's generation.
+        applyWorkspace();
         String w1 = seedPool.get(seedPool.size() - 1);
         String w2 = seedPool.size() >= 2 ? seedPool.get(seedPool.size() - 2) : "the";
         // only words taught this turn (present in input and learned, not from the corpus) may surface
@@ -582,8 +618,8 @@ public final class SemanticReactor {
             Hypervector f = fingerprintFor(c);
             double anchorTerm = 0;
             if (anchor != null && f != null) anchorTerm = clamp01((f.similarity(anchor) - 0.5) / 0.25);
-            double score = 1.0 * fluency + 1.3 * anchorTerm + 0.4 * logic;
-            if (!focus.isEmpty() && r >= 0 && focus.contains(r)) score += 0.3;
+            double score = 1.0 * fluency + (1.3 * wsAnchorScale) * anchorTerm + 0.4 * logic;
+            if (!focus.isEmpty() && r >= 0 && focus.contains(r)) score += wsFocusBoost;
             // CCG-lite: gently penalize a category transition the corpus never attested (soft, no funnel)
             if (legalFrom != null && r >= 0 && legalFrom[r] == 0) score -= 0.8;
             // GRAMMAR ORGAN: penalize a part-of-speech transition the corpus never attested. Syntax is a

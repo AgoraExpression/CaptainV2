@@ -143,6 +143,14 @@ public final class CaptainTestSuite {
         int onD=distinct(r,topics,true), offD=distinct(r,topics,false);
         check("head-weighting non-destructive", onD>=offD, String.format("pre-settle distinct: parser-on %d vs off %d /8", onD, offD));
 
+        // ---- M2. global workspace FUNCTIONAL A/B (on-topic rate of replies) ----
+        System.out.println("\n M2. GLOBAL WORKSPACE FUNCTIONAL A/B (reply on-topic rate)");
+        r.setUseWorkspace(true);  double wsOn = onTopic(r, topics);
+        r.setUseWorkspace(false); double wsOff = onTopic(r, topics);
+        r.setUseWorkspace(true);
+        check("workspace functional (non-destructive)", wsOn >= wsOff - 1.0,
+                String.format("on-topic: ws-on %.1f%% vs off %.1f%% (winner re-weights generation)", wsOn, wsOff));
+
         // ---- N. crash-robustness on adversarial input ----
         System.out.println("\n N. ROBUSTNESS (no crash on adversarial input)");
         check("empty/gibberish/huge/punct safe", robust(r), "empty, gibberish, 500-word, numeric, punctuation all handled");
@@ -158,6 +166,18 @@ public final class CaptainTestSuite {
         java.util.Set<Integer> hit=new java.util.HashSet<>();
         for(String[] t:topics){ r.resetField(); r.respond(new ArrayList<>(List.of(t)),12); hit.add(r.lastPreSettleRegion()); }
         return hit.size();
+    }
+    static double onTopic(SemanticReactor r, String[][] topics) {
+        long on=0, tot=0;
+        for (String[] t : topics) {
+            java.util.Set<Integer> inR = new java.util.HashSet<>();
+            for (String w : t) { int g=r.regionOf(w); if (g>=0) inR.add(g); }
+            r.resetField();
+            String rep = r.respond(new ArrayList<>(List.of(t)), 30);
+            if (rep == null) continue;
+            for (String w : rep.split("\\s+")) { int g=r.regionOf(w); if (g<0) continue; tot++; if (inR.contains(g)) on++; }
+        }
+        return tot==0?0:100.0*on/tot;
     }
     static boolean robust(SemanticReactor r) {
         try {
