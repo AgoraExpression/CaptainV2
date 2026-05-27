@@ -38,8 +38,8 @@ public final class SyntaxDemo {
         Map<String, Hypervector> id = new HashMap<>();
         java.util.function.Function<String, Hypervector> atom = w -> id.computeIfAbsent(w, k -> space.atom());
 
-        // syntactic tallies: only model words seen often enough to have a stable frame
-        int minFreq = 8;
+        // syntactic tallies: model many more words (lower floor) so the sequence is less OOV-fragmented
+        int minFreq = 3;
         Map<String, int[]> syn = new HashMap<>();
         Map<String, Integer> occ = new HashMap<>();
         for (int i = 0; i < tokens.size(); i++) {
@@ -80,10 +80,11 @@ public final class SyntaxDemo {
             synFP.put(e.getKey(), Hypervector.of(dim, w));
         }
 
-        // cluster into syntactic classes (light coalesce: only merge near-identical frames)
-        PropertyBasis classes = new PropertyBasis(dim, 0.52);
+        // cluster into syntactic classes -- finer (higher join threshold, minimal coalesce) to split
+        // the noun megaclass into real POS-sized groups
+        PropertyBasis classes = new PropertyBasis(dim, 0.58);
         for (Hypervector v : synFP.values()) classes.observe(v);
-        classes.coalesce(0.85, 3);
+        classes.coalesce(0.92, 2);
         int K = classes.size();
         Map<String, Integer> wordClass = new HashMap<>();
         for (Map.Entry<String, Hypervector> e : synFP.entrySet()) {
