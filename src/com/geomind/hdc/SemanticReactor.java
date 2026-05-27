@@ -46,6 +46,7 @@ public final class SemanticReactor {
     private double lastSurprise; private int lastIters = -1; private int lastSettledRegion = -1;
     private int lastPreSettleRegion = -1;                                        // field's region before settling (the discriminative one)
     private SyntaxMemory syntax;                                                 // grammar organ (POS-class legality), optional
+    private boolean syntaxGate = true;                                           // toggle the POS-legality penalty (for A/B)
     private DialogueAct.Act lastAct = DialogueAct.Act.STATEMENT;                 // dialogue-act organ: last input's act
     private int lastContentCount = 0;                                            // semantic-field organ: grounded content words last turn
 
@@ -119,6 +120,7 @@ public final class SemanticReactor {
      *  opts in via this call; demos skip it. Once attached, generation respects syntactic legality. */
     public void enableSyntax(List<String> tokens) { syntax = new SyntaxMemory(tokens, 20260526L); }
     public int syntaxClassCount() { return syntax == null ? 0 : syntax.classCount(); }
+    public void setSyntaxGate(boolean on) { syntaxGate = on; }
     public String lastAct() { return lastAct.name(); }
 
     /** Geometric similarity of two concepts' (corpus or locally-learned) fingerprints, or -1 if either
@@ -556,7 +558,7 @@ public final class SemanticReactor {
             // GRAMMAR ORGAN: penalize a part-of-speech transition the corpus never attested. Syntax is a
             // constraint, not a predictor (held-out: true next-class in top-3 ~60%), so this is a soft
             // legality gate that prunes ungrammatical continuations without dictating the choice.
-            if (syntax != null && !syntax.legalNext(w1, c)) score -= 0.7;
+            if (syntaxGate && syntax != null && !syntax.legalNext(w1, c)) score -= 0.7;
             // GEOMETRIC DEGENERATION PENALTY (SimCTG): dock a candidate by how close it sits, in HDC
             // space, to anything said recently -- catches near-synonym grooves, not just exact repeats.
             if (f != null && !recentFps.isEmpty()) {

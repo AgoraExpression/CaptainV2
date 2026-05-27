@@ -148,7 +148,10 @@ public final class Captain {
             sm.train(tokens, 8);
             SemanticReactor r = new SemanticReactor(sm);
             r.build(tokens, 0.58);
-            r.enableSyntax(tokens); // grammar organ: POS-class legality gate on generation
+            // NOTE: the POS-legality gate (enableSyntax) was measured redundant -- the trigram fluency
+            // model only ever proposes attested transitions, so the gate never fires (GateDemo: gate
+            // on==off, 100% attested word-bigrams). Unwired to avoid its boot cost. SyntaxMemory's POS
+            // classes remain a validated representation (SyntaxDemo), just not used in generation.
             return r;
         } catch (Exception e) {
             return null;
