@@ -146,6 +146,7 @@ public final class Captain {
             sm.train(tokens, 8);
             SemanticReactor r = new SemanticReactor(sm);
             r.build(tokens, 0.58);
+            r.enableSyntax(tokens); // grammar organ: POS-class legality gate on generation
             return r;
         } catch (Exception e) {
             return null;

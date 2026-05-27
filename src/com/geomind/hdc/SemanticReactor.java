@@ -45,6 +45,7 @@ public final class SemanticReactor {
     private HopfieldMemory thoughtSpace;                                         // V2: attractors = region prototypes
     private double lastSurprise; private int lastIters = -1; private int lastSettledRegion = -1;
     private int lastPreSettleRegion = -1;                                        // field's region before settling (the discriminative one)
+    private SyntaxMemory syntax;                                                 // grammar organ (POS-class legality), optional
 
     public SemanticReactor(SemanticMemory sm) { this.sm = sm; }
 
@@ -111,6 +112,11 @@ public final class SemanticReactor {
     public int lastIters() { return lastIters; }
     public int lastSettledRegion() { return lastSettledRegion; }
     public int lastPreSettleRegion() { return lastPreSettleRegion; }
+
+    /** Attach the grammar organ (POS-class legality). Optional + costly to build, so the live Captain
+     *  opts in via this call; demos skip it. Once attached, generation respects syntactic legality. */
+    public void enableSyntax(List<String> tokens) { syntax = new SyntaxMemory(tokens, 20260526L); }
+    public int syntaxClassCount() { return syntax == null ? 0 : syntax.classCount(); }
 
     /**
      * Dreaming / consolidation: fold fragmented regions (fewer than {@code minMembers} words) into
@@ -500,6 +506,10 @@ public final class SemanticReactor {
             if (!focus.isEmpty() && r >= 0 && focus.contains(r)) score += 0.3;
             // CCG-lite: gently penalize a category transition the corpus never attested (soft, no funnel)
             if (legalFrom != null && r >= 0 && legalFrom[r] == 0) score -= 0.8;
+            // GRAMMAR ORGAN: penalize a part-of-speech transition the corpus never attested. Syntax is a
+            // constraint, not a predictor (held-out: true next-class in top-3 ~60%), so this is a soft
+            // legality gate that prunes ungrammatical continuations without dictating the choice.
+            if (syntax != null && !syntax.legalNext(w1, c)) score -= 0.7;
             // GEOMETRIC DEGENERATION PENALTY (SimCTG): dock a candidate by how close it sits, in HDC
             // space, to anything said recently -- catches near-synonym grooves, not just exact repeats.
             if (f != null && !recentFps.isEmpty()) {
