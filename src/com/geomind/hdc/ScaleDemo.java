@@ -17,6 +17,11 @@ import java.util.List;
  */
 public final class ScaleDemo {
 
+    private static String membersOf(SemanticReactor r, int reg) {
+        List<String> w = r.wordsIn(reg);
+        return w.isEmpty() ? "(empty)" : String.join(", ", w.subList(0, Math.min(5, w.size())));
+    }
+
     public static void main(String[] args) throws Exception {
         Path corpus = Path.of(args.length >= 1 ? args[0] : "corpus/library_plus.txt");
         System.out.println("==================================================");
@@ -49,25 +54,21 @@ public final class ScaleDemo {
             {"love", "heart", "fair", "sweet", "desire"},
             {"law", "right", "judge", "oath", "doom"},
         };
-        System.out.println("TOPIC BATTERY  (does each topic settle on its own region?):");
-        java.util.Map<Integer,Integer> hits = new java.util.HashMap<>();
+        System.out.println("TOPIC BATTERY  (locus check: PRE-settle field vs POST-settle attractor):");
+        java.util.Set<Integer> preHits = new java.util.HashSet<>();
+        java.util.Set<Integer> postHits = new java.util.HashSet<>();
         for (String[] t : topics) {
             r.resetField(); // independent probe: don't let the previous topic's field bleed in
-            String reply = r.respond(new ArrayList<>(List.of(t)), 22);
-            int reg = r.lastSettledRegion();
-            hits.merge(reg, 1, Integer::sum);
-            List<String> w = r.wordsIn(reg);
-            String members = w.isEmpty() ? "(empty)" : String.join(", ", w.subList(0, Math.min(5, w.size())));
-            System.out.printf("   %-26s -> region %-3d {%s}  surprise %.2f, %d iters%n",
-                    String.join("/", t), reg, members, r.lastSurprise(), r.lastIters());
-            if (reply != null) {
-                String snip = reply.length() > 90 ? reply.substring(0, 90) + "..." : reply;
-                System.out.println("        \"" + snip + "\"");
-            }
+            r.respond(new ArrayList<>(List.of(t)), 22);
+            int pre = r.lastPreSettleRegion();
+            int post = r.lastSettledRegion();
+            preHits.add(pre); postHits.add(post);
+            System.out.printf("   %-26s  pre-> r%-3d {%s}%n", String.join("/", t), pre, membersOf(r, pre));
+            System.out.printf("   %-26s  post-> r%-3d {%s}%s%n", "", post, membersOf(r, post),
+                    post != pre ? "  <-- settle moved it" : "");
         }
-        long distinct = hits.keySet().size();
-        System.out.printf("%n   distinct regions hit: %d of %d topics  (sink check: %s)%n",
-                distinct, topics.length, distinct >= topics.length - 2 ? "PASS -- no universal sink" : "WATCH -- topics collapsing");
+        System.out.printf("%n   PRE-settle distinct regions:  %d of %d  (does the FIELD already discriminate?)%n", preHits.size(), topics.length);
+        System.out.printf("   POST-settle distinct regions: %d of %d  (does the SETTLE collapse them?)%n", postHits.size(), topics.length);
 
         // A few archaic dictionary words: did the bigger corpus actually teach them?
         System.out.println();

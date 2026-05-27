@@ -43,6 +43,7 @@ public final class SemanticReactor {
     private int[] regionFreq;
     private HopfieldMemory thoughtSpace;                                         // V2: attractors = region prototypes
     private double lastSurprise; private int lastIters = -1; private int lastSettledRegion = -1;
+    private int lastPreSettleRegion = -1;                                        // field's region before settling (the discriminative one)
 
     public SemanticReactor(SemanticMemory sm) { this.sm = sm; }
 
@@ -83,6 +84,7 @@ public final class SemanticReactor {
             int size = regionWords.getOrDefault(p, List.of()).size();
             thoughtSpace.store(regions.prototype(p), 1.0 / Math.sqrt(Math.max(1, size)));
         }
+
     }
 
     /** Human-readable trace of the last deliberation (what it settled on, how hard it thought). */
@@ -107,6 +109,7 @@ public final class SemanticReactor {
     public double lastSurprise() { return lastSurprise; }
     public int lastIters() { return lastIters; }
     public int lastSettledRegion() { return lastSettledRegion; }
+    public int lastPreSettleRegion() { return lastPreSettleRegion; }
 
     /**
      * Dreaming / consolidation: fold fragmented regions (fewer than {@code minMembers} words) into
@@ -183,6 +186,7 @@ public final class SemanticReactor {
             for (int b = 0; b < wake.length; b++) wake[b] += f.getBit(b) ? wt : -wt;
         }
         Hypervector fieldVec = signOf(wake);
+        lastPreSettleRegion = argmaxRegion(fieldVec); // where the field points BEFORE the Hopfield settle
 
         // V2 DELIBERATION: settle the turbulent field into a coherent attractor BEFORE speaking.
         // Surprise (novelty vs known regions) modulates how long it thinks -- more surprise, deeper
@@ -200,7 +204,11 @@ public final class SemanticReactor {
 
         java.util.Set<Integer> focus = new java.util.HashSet<>();
         for (String w : content) focus.add(regionFor(w));
-        if (lastSettledRegion >= 0) focus.add(lastSettledRegion); // commit to the deliberated topic
+        // Commit to the PRE-settle region: the diagnostic showed the Hopfield settle OVER-collapses
+        // distinct topical fields into the central grab-bag (pre-settle 5/8 distinct -> post 3/8), so
+        // the discriminative topic identity lives in the field BEFORE deliberation homogenizes it.
+        // (The settled vector still seeds generation for denoising; it just no longer picks the topic.)
+        if (lastPreSettleRegion >= 0) focus.add(lastPreSettleRegion);
         // non-local bridging: concepts that resonate with the whole FIELD (not just this line) light up
         for (Attention.Hit h : Attention.topK(fieldVec, field, 8)) {
             Integer r = wordRegion.get(h.name());
@@ -516,6 +524,7 @@ public final class SemanticReactor {
         }
         return best;
     }
+
 
     private static int argmax(int[] a) {
         int best = 0; for (int i = 1; i < a.length; i++) if (a[i] > a[best]) best = i; return best;
