@@ -46,6 +46,7 @@ public final class SemanticReactor {
     private double lastSurprise; private int lastIters = -1; private int lastSettledRegion = -1;
     private int lastPreSettleRegion = -1;                                        // field's region before settling (the discriminative one)
     private SyntaxMemory syntax;                                                 // grammar organ (POS-class legality), optional
+    private DialogueAct.Act lastAct = DialogueAct.Act.STATEMENT;                 // dialogue-act organ: last input's act
 
     public SemanticReactor(SemanticMemory sm) { this.sm = sm; }
 
@@ -117,6 +118,7 @@ public final class SemanticReactor {
      *  opts in via this call; demos skip it. Once attached, generation respects syntactic legality. */
     public void enableSyntax(List<String> tokens) { syntax = new SyntaxMemory(tokens, 20260526L); }
     public int syntaxClassCount() { return syntax == null ? 0 : syntax.classCount(); }
+    public String lastAct() { return lastAct.name(); }
 
     /**
      * Dreaming / consolidation: fold fragmented regions (fewer than {@code minMembers} words) into
@@ -222,8 +224,24 @@ public final class SemanticReactor {
             Integer r = wordRegion.get(h.name());
             if (r != null) focus.add(r);
         }
-        String w1 = content.get(content.size() - 1);
-        String w2 = content.size() >= 2 ? content.get(content.size() - 2) : "the";
+        // DIALOGUE-ACT ORGAN: a question should be ANSWERED, not echoed. Seed an answer around the
+        // asked-about TOPIC (drop the interrogative scaffolding), so "what is the soul" replies on
+        // "soul" as a declarative instead of parroting "what is the...". The reply thus realizes the
+        // complementary act (the question->answer adjacency pair) rather than continuing the question.
+        DialogueAct.Act act = DialogueAct.classify(input);
+        List<String> seedPool = content;
+        if (act == DialogueAct.Act.QUESTION) {
+            List<String> topical = new ArrayList<>();
+            for (String w : content) if (!DialogueAct.isScaffold(w)) topical.add(w);
+            if (!topical.isEmpty()) {
+                // prefer the rarest (most topical) word as the subject of the answer
+                topical.sort((x, y) -> Integer.compare(sm.frequency(x), sm.frequency(y)));
+                seedPool = topical;
+            }
+        }
+        lastAct = act;
+        String w1 = seedPool.get(seedPool.size() - 1);
+        String w2 = seedPool.size() >= 2 ? seedPool.get(seedPool.size() - 2) : "the";
         // only words taught this turn (present in input and learned, not from the corpus) may surface
         java.util.Set<String> active = new java.util.HashSet<>();
         for (String w : input) if (!wordRegion.containsKey(w) && learned.containsKey(w)) active.add(w);
