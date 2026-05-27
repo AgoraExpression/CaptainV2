@@ -121,6 +121,13 @@ public final class SemanticReactor {
     public int syntaxClassCount() { return syntax == null ? 0 : syntax.classCount(); }
     public String lastAct() { return lastAct.name(); }
 
+    /** Geometric similarity of two concepts' (corpus or locally-learned) fingerprints, or -1 if either
+     *  is unknown. Used to measure that the local Hebbian active-learner grounds a taught word. */
+    public double conceptSimilarity(String a, String b) {
+        Hypervector fa = fingerprintFor(a), fb = fingerprintFor(b);
+        return (fa == null || fb == null) ? -1 : fa.similarity(fb);
+    }
+
     /**
      * Organ 5/6 -- GLOBAL WORKSPACE (Baars/Dehaene). Each organ places a salience "bid" for control of
      * the turn; the highest bid is the coalition that "ignites" and is broadcast (the others are
