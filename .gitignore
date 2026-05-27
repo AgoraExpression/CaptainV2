@@ -11,3 +11,8 @@ corpus/raw_*.txt
 corpus/med_*.txt
 *.out
 *.err
+
+# downloaded / derived corpora (large, reproducible -- see README scale-run notes)
+corpus/me_dictionary.txt
+corpus/me_dict_clean*.txt
+corpus/library_plus*.txt
