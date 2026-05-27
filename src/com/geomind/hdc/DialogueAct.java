@@ -39,4 +39,8 @@ public final class DialogueAct {
 
     /** True for interrogative/glue words that an answer should be seeded AROUND, not echo. */
     public static boolean isScaffold(String w) { return SCAFFOLD.contains(w); }
+
+    /** True only for genuine interrogatives (wh-words / auxiliaries) -- a real answer must not start
+     *  with one (that would be echoing the question). Determiners like "the" are fine answer openers. */
+    public static boolean isInterrogative(String w) { return WH.contains(w) || AUX.contains(w); }
 }
