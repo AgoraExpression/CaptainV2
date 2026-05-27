@@ -131,13 +131,17 @@ public final class Captain {
         }
     }
 
-    /** Build cap's reactor from the corpus, if present. */
+    /** Build cap's reactor from the corpus, if present. Trains on the library AND, if present, the
+     *  chat log on top of it -- so cap's own conversations fold into the same geometry as the books.
+     *  (chatlog.txt is gitignored; a fresh clone simply trains on the library alone.) */
     private static SemanticReactor trainReactor() {
         try {
             Path corpus = Files.exists(Path.of("corpus", "library.txt"))
                     ? Path.of("corpus", "library.txt") : Path.of("corpus", "enoch.txt");
             if (!Files.exists(corpus)) return null;
             List<String> tokens = Tokenizer.tokenize(Files.readString(corpus, StandardCharsets.UTF_8));
+            Path chat = Path.of("corpus", "chatlog.txt");
+            if (Files.exists(chat)) tokens.addAll(Tokenizer.tokenize(Files.readString(chat, StandardCharsets.UTF_8)));
             SemanticMemory sm = new SemanticMemory(2048, 20260521L, 2);
             sm.train(tokens, 8);
             SemanticReactor r = new SemanticReactor(sm);
