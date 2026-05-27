@@ -1,200 +1,175 @@
-# Captain (Cap)
+# Captain
 
-A from-scratch **hyperdimensional computing (HDC)** kernel in pure Java — no GPU, no
-external dependencies, runs anywhere a JVM does. Concepts are points in a very
-high-dimensional binary space; reasoning is geometry.
+A from-scratch cognitive architecture built on **Vector Symbolic Architectures (VSA)**, also called
+**Hyperdimensional Computing (HDC)**. Pure Java, CPU-only, zero third-party dependencies, no GPU, no
+backpropagation, and no floating-point linear algebra in the representational core. It was developed
+and runs on commodity hardware (a low-end Celeron laptop).
 
-This is the seed. It is small enough to read in one sitting and understand completely.
+Captain is **not** a neural language model. It is a stateful symbolic–connectionist inference system:
+every concept, role, and record is a 10,240-bit vector; all core computation is bitwise/integer; and
+memory is carried in the **geometry of the representation itself** rather than in a separate parameter
+store. The program you run is `cap`.
 
-**Run it (pure CLI — clone and go):** type **`allaboardcaptain`** in a terminal (or double-click the
-desktop **Captain** shortcut). cap wakes up, you chat in the terminal, and you say **`byecap`** to
-leave (it saves on the way out). No browser, no server, no network — just a JDK 17+. Commands inside
-the chat: `:why <words>` `:field` `:dream` `:gen <seed>` `:stats`.
+> A note on terminology. This document uses several words in a specific operational sense. **"Live"**
+> means a *persistent, always-on inference loop with working memory that carries state across turns* —
+> a stateful agent, not a stateless function call. It is **not** a claim of sentience. **"Organ"** means
+> a *module/subsystem*. **"Thought"** means an *attractor state of the associative memory*. These are
+> engineering terms here, defined precisely below.
 
-## Measured results (single CPU, no GPU)
+---
 
-| Property | Result |
-|----------|--------|
-| Quasi-orthogonality of 10,240-bit atoms | mean **0.5000**, sd **0.0049** (theory 1/(2√D)) |
-| Cleanup recall, 20,000 stored symbols, 45% bit-noise | **100%** |
-| Superposition: distinct concepts in one vector | **128** at 100% (256 → 94%) |
-| Sequence depth (permutation-encoded, one vector) | **16** at 100% per-slot |
-| Analogy "dollar:USA :: ?:Mexico" (geometry only) | **peso** (0.628 vs 0.500 noise) |
-| Tsetlin Machine on XOR (perceptron-impossible) | **100%**, rules printed in English |
-| Resonator factorization | **100%** ≤4 factors; degrades past (spin-glass wall) |
-| Reactor proof: held-out generalization to **novel words** | n-gram **44%** → Resonator→Tsetlin **100%** |
-| Sequence-grammar (XOR-parity), learned-basis, novel words | **100%** (counter pinned at ~50%) |
-| Distributional learning | discovers grammar **unsupervised** (modals/pronouns cluster) |
-| FCA on 330k-word corpus | 3,809 words → **33** coalesced regions, multi-membership |
-| Throughput | ~**1.1M** binds/sec, ~**3.1M** similarities/sec |
+## 1. Design philosophy and the principles it rests on
 
-Honest limits: the voice is locally-fluent n-gram-grade prose (cosmetically sentence-shaped),
-not an LLM; `permute` is the one slow primitive (~7K/sec, O(D)); the field's non-local concept
-bridge is partly masked by glue words; persistence currently covers conversation-learned concepts
-(corpus knowledge is re-derived from the seed text at boot).
+The architecture is a deliberate bet on a handful of well-established mathematical facts, used as load-
+bearing structure rather than metaphor.
 
-## The idea
+- **Concentration of measure / quasi-orthogonality.** Two independent random 10,240-bit vectors agree
+  on ~50% of their bits with overwhelming probability; the standard deviation of that agreement is
+  `≈ 1/(2√D) ≈ 0.005`. Consequence: the space holds an enormous number of near-orthogonal symbols, and
+  similarity is a smooth, noise-tolerant signal. Distinctness is the substrate.
+- **A closed algebra of three operations.** *Binding* (`XOR`) associates a role with a filler and is
+  its own inverse, so structures are losslessly recoverable. *Bundling* (bitwise majority vote)
+  superposes a set into one vector similar to each member. *Permutation* (cyclic bit-rotation) encodes
+  order/position. These three close the system: arbitrary records, sequences, and trees compose and
+  decompose with integer ops alone.
+- **Energy-based associative memory.** Recall is descent to the nearest attractor (Hopfield / Dense
+  Associative Memory). We never materialize the weight matrix; the recall field is computed on the fly
+  from stored patterns, so the dynamics are `O(K·D)` integer arithmetic.
+- **Distributed, holographic representation.** Meaning is not localized in any bit; it is spread across
+  all of them. This yields graceful degradation and content-addressable recall.
 
-Every concept, role, value, and record is a **hypervector**: a string of 10,240 bits.
-Two independently random hypervectors are almost exactly half their bits apart — they are
-*quasi-orthogonal*. **Distinction is the substrate.** From there, three operations:
+**Hard constraints (chosen, not incidental):** no GPU, no floating-point in the representation, no
+SVD/matrix inversion, no gradient backpropagation, no external libraries, and it must run on a potato.
+These constraints force algorithmic solutions over brute force, keep every step interpretable, and —
+via the JVM — make the system genuinely write-once-run-anywhere.
 
-| Operation | Implementation | Meaning |
-|-----------|----------------|---------|
-| **bind**    | bitwise XOR              | attach a value to a role; reversible (`a⊕b⊕b = a`) |
-| **bundle**  | bitwise majority vote    | superpose a set into one vector similar to each member |
-| **permute** | cyclic bit rotation      | encode order/position so `A,B,C ≠ C,B,A` |
+---
 
-Similarity is normalized Hamming distance: `1.0` identical, `~0.5` unrelated.
+## 2. Representational core (the V1 substrate)
 
-Meaning is **holographic** — never in any single bit, always distributed across all of
-them. A noisy result is resolved to the nearest known symbol by an associative
-**cleanup memory**, which is also where long-term memory lives: meaning is *where* a
-symbol sits in the space.
+| Component | Role (technical) |
+|---|---|
+| `Hypervector` | 10,240-bit packed vector; `bind`/`bundle`/`permute`/`similarity` |
+| `Hyperspace` | seeded factory of quasi-orthogonal atoms |
+| `ItemMemory` | cleanup (nearest-neighbour) associative recall |
+| `SemanticMemory` | distributional context fingerprints (co-occurrence embeddings), mean-centered/contrastive |
+| `PropertyBasis` | online clustering of fingerprints into category "regions" with ART-style vigilance (stability–plasticity) |
+| `Tokenizer`, `NgramModel`, `EpisodicMemory`, `Brain` | tokenisation, local fluency model, episodic store, runtime |
 
-## Why it matters
+---
 
-- **CPU-native.** Pure integer/bit operations. No tensors, no GPU, no Python.
-- **Tiny + portable.** Four classes, standard library only. Runs on a netbook, a server,
-  a phone — anything with a JVM.
-- **Graceful.** Degrades smoothly under noise instead of failing hard.
-- **Transparent.** Every step is inspectable; nothing is a black box.
+## 3. Captain V1 — the working thesis
 
-It is *not* a large language model and will not hold a conversation. It is a different,
-older, GPU-free lineage of machine intelligence (Kanerva's hyperdimensional computing and
-sparse distributed memory) that the transformer era largely walked past.
+V1 established that real associative cognition runs on a CPU with no dependencies. Its pipeline:
+**perceive** (distributional fingerprints) → **categorise** (cluster into property regions) →
+**generate** (constraint satisfaction over an n-gram fluency model nudged by a learned region-transition
+prior) → **persist** (the learned structure is serialised and rebuilt). Additional modules: Sparse
+Distributed Memory (Kanerva), a Tsetlin Machine (interpretable Boolean-clause learning), and a Resonator
+Network (factorisation). V1 was packaged and published.
 
-## Layout
+---
+
+## 4. Captain V2 — what was added, and how it was validated
+
+Every module below was built, measured against a baseline, and **kept only if it earned its place**;
+several were measured and rejected. Numbers are held-out or capacity measurements, not training scores.
+
+**Kept and integrated into live generation:**
+- **Deliberation via attractor settling** (`HopfieldMemory`). The working-memory state is settled into
+  the nearest coherent attractor before output; settling depth is modulated by a surprise signal.
+- **Surprise / order signals** (`Homeostat`). Surprise = `1 − max similarity to known prototypes`
+  (a prediction-error signal in the predictive-coding sense); a Kauffman order index labels the
+  cluster regime. Drives deliberation depth and the attention loop.
+- **Central-tendency correction.** The working-memory state is built with **inverse-frequency
+  (surprisal) weighting** so rare, content-bearing words dominate the intent vector instead of function
+  words; topic identity is committed *before* the settling step (which was shown to over-collapse).
+- **Dialogue-act handling** (`DialogueAct`). Detects utterance type (question/greeting/statement) and,
+  for questions, seeds the reply on the asked-about topic instead of echoing the interrogative — the
+  question→answer adjacency pair, realised geometrically.
+- **Chunk module** (`Chunks`, Re-Pair grammar induction). Recurring multi-word units ("of the round
+  table", "the son of") are induced by compression and emitted intact during generation. Measured:
+  **+6.4 points attested-trigram rate** vs word-by-word. Persisted to disk so startup stays cheap.
+- **Unsupervised parser** (`Parser`). Mutual-information agglomerative constituency bracketing
+  (Magerman–Marcus lineage) with surprisal-based head assignment → head→dependent arcs. Deterministic,
+  integer, no neural net. Recovers 8/10 known constituents; its head-weighting of the intent field is
+  measured non-destructive and mildly beneficial (+1 distinct topic region in the A/B).
+- **Local Hebbian learning.** A novel word accumulates the bundled fingerprints of its neighbours —
+  local, no-gradient, persistent few-shot grounding.
+
+**Representational capabilities (validated as capacity proofs; substrate for the above):**
+- **Residue VSA** (`ResidueVSA`): integers encoded via CRT over coprime moduli; exact recovery past the
+  resonator's factorisation wall.
+- **Letter-geometry** (`LetterGeometry`): words encoded from 26 letter atoms by position-permuted
+  bundling and decoded back — spelling reconstructed from geometry with no character strings stored.
+- **VSA dependency-arc binding** and **heteroassociative sequence chains**: a single vector holds a
+  sentence's role→filler structure (14+ arcs at 100%) and its word order (≈20-item replay > 92%).
+
+**Diagnostic / inspection modules (callable, do not arbitrate generation):**
+- **Global Workspace** (`:workspace`): reports which module would win control of a turn (transparency).
+- **Attention loop** (`:think`): a surprise-directed reasoning trace.
+- Letter-geometry (`:spell`) and the parser (`:parse`) are also exposed as commands.
+
+**Measured and rejected (kept as honest negative results):**
+reservoir computing and a predictive-coding hierarchy (no gain over the order-1 baseline — the
+category sequence is order-1 saturated); the POS-legality gate (redundant with n-gram fluency);
+FlyHash and mean-centering read-outs (inert in a quasi-orthogonal space).
+
+---
+
+## 5. Quantified results
+
+Acceptance & regression suite (`test.cmd`, 19 assertions, each vs a numeric threshold):
+
+| Capability | Metric | Result |
+|---|---|---|
+| Algebra invariants | bind / permute / quasi-orthogonality / bundle | all hold |
+| Associative memory | recall of 400 patterns @20% bit-noise | **100%** |
+| Relational analogy | currency-of-country recovery (chance ~1/9) | **4/4** |
+| Structure capacity | 12-arc role→filler recovery | **100%** |
+| Sequence capacity | 16-step chain replay | **94%** |
+| Symbol grounding | letter round-trip (no strings stored) | **10/10** |
+| Compositional integers | Residue VSA exact recovery | **200/200** |
+| Generalisation | held-out next-region vs majority baseline | **59.5% > 56.9%** |
+| Few-shot learning | taught word grounds near concept vs control | related .57 > control .43 |
+| Abstention | gibberish → abstain; known → answer | holds |
+| Dialogue-act | question → non-echoing answer | holds |
+| Parser / chunks | constituency parse; chunk induction | holds |
+| Robustness | empty / gibberish / 500-word / numeric / punctuation | no crash |
+| **Total** | | **19 / 19 pass** |
+
+---
+
+## 6. Honest limitations
+
+- **Open-ended next-word fluency is intrinsically capped** (~10% top-1) on a small, archaic corpus for
+  *any* n-gram-family, no-backprop model. This is data sparsity and language entropy, not a fixable
+  defect. Captain is strong where high-dimensional geometry is strong — content-addressable memory,
+  analogy, compositional structure, symbol grounding, calibrated abstention — and weak at fluent,
+  long-range text generation. It is a different lineage from large language models, not a small one.
+- Generated prose reads as locally coherent fragments, not paragraphs. The chunk and parser modules
+  improve local phrase structure measurably but do not close that gap.
+
+---
+
+## 7. Build and run
 
 ```
-src/com/geomind/hdc/
-  Hypervector.java   core immutable vector: bind / bundle / permute / similarity
-  Hyperspace.java    a seeded space; mints quasi-orthogonal atomic vectors
-  ItemMemory.java    associative cleanup memory (nearest-symbol recall, ranking)
-  Demo.java          self-tests + "dollar of Mexico" analogy + sequence demo
-jdk/                 bundled portable JDK 21 (so the project is fully self-contained)
-bin/                 compiled classes
+allaboardcaptain          # start an interactive session with cap; say "byecap" to leave
+test.cmd                  # run the 19-assertion acceptance suite (exits nonzero on any failure)
+build.cmd                 # compile (uses the bundled JDK if present, else any system JDK 17+)
 ```
 
-## Build & run
+In-session commands: `:why :mind :think :parse :spell :field :dream :workspace :gen :stats`.
 
-A bundled JDK is included so nothing else is required.
+No installation, no network, no dependencies. A fresh clone compiles and runs with any JDK 17+.
 
-```cmd
-build.cmd     :: compiles src/ -> bin/
-run.cmd       :: runs the dollar-of-Mexico demo
-allaboardcaptain.cmd :: pure-CLI chat with cap  <-- talk to it (say "byecap" to leave)
-talk.cmd      :: the older interactive shell (n-gram brain)
-sdm.cmd       :: sparse distributed memory: denoising + capacity demo
-tsetlin.cmd   :: Tsetlin Machine: learns AND + XOR concepts, prints the rules
-resonator.cmd :: Resonator Network: factor a bound product back into its atoms
-proof.cmd     :: Resonator->Tsetlin: held-out generalization jumps 66.7% -> 100%
-seq.cmd       :: Sequence window: order via permutation (rho), recover from any vocab
-grammar.cmd   :: Sequence grammar: Tsetlin learns an XOR rule + generalizes to NOVEL words
-reactor.cmd   :: Semantic reactor: learned regions + constraint-clamped, explainable generation
-captain.cmd   :: Full reactor session: perceive -> project -> reason -> speak -> explain -> dream
-fca.cmd       :: Multi-membership + Boolean concept lattice (FCA) over learned regions
-probe.cmd     :: Substrate/capacity/throughput diagnostics
-```
+---
 
-### Talking to it (the living shell)
+## 8. Repository layout
 
-`talk.cmd` opens an interactive brain that learns from every line, replies in its own
-voice, remembers what you say, and **persists to `brain.bin`** so it develops across
-sessions. Plain text is conversation; lines starting with `:` are commands:
-
-```
-:learn <path>          ingest a whole text file (bulk / live data)
-:gen [seed words]      generate a passage
-:recall <text>         most similar memory
-:teach <label> <text>  add a classification example
-:classify <text>       classify by nearest learned prototype
-:stats                 what it knows
-:save [path]           snapshot the brain
-:quit                  save and exit
-```
-
-**Honest expectations:** generation is n-gram/Markov quality &mdash; locally fluent,
-globally wandering. It is not a chatbot that understands. Recall works by *word overlap*,
-so "what is my son's name" finds the sentence about your son, but a heavy paraphrase may
-miss. The memory, vocabulary growth, classification, and cross-session development are the
-genuinely strong parts.
-
-Or directly with any JDK 17+:
-
-```sh
-javac -d bin $(find src -name "*.java")
-java -cp bin com.geomind.hdc.Demo [dimension] [seed]
-```
-
-## What the demo proves
-
-1. **Properties** — random vectors are quasi-orthogonal (~0.500), binding is reversible,
-   a bundle stays similar (~0.75) to each of its members.
-2. **Analogy** — encodes a USA record and a Mexico record, then answers
-   *"what is the dollar of Mexico?"* with **peso** (and *"capital?"* with **mexico city**)
-   by vector geometry alone — never looking the fact up.
-3. **Sequence** — `[A,B,C]` and `[C,B,A]` produce distinct vectors via permutation.
-
-## Where it grows
-
-- **Vocabulary at scale** — tens of thousands of symbols stay near-orthogonal at 10k bits.
-- **Records & graphs** — bundle bound role/value pairs into structured memories.
-- **Classification** — average training examples per class into a prototype hypervector;
-  classify by nearest prototype. (Fast, online, CPU-only.)
-- **Sequences & language** — n-gram / trigram text models via permutation.
-- **Cellular-automata growth** — a small seed rule that builds structure over time.
-
-## Modules built so far
-
-- `Hypervector`, `Hyperspace`, `ItemMemory` — the HDC core.
-- `Tokenizer`, `Lexicon`, `NgramModel`, `EpisodicMemory`, `Classifier`, `Brain`, `GeomindShell`
-  — the living, persistent, talk-to-it system (`talk.cmd`).
-- `SparseDistributedMemory`, `SdmDemo` — Kanerva content-addressable memory: denoising recall
-  and graceful capacity in a fixed-size store (`sdm.cmd`). Not yet wired into the Brain;
-  the natural next step is to use it as the Brain's recall layer at scale.
-- `Captain` — the pure-CLI chat (`allaboardcaptain.cmd`): boots cap, runs the reactor loop in the
-  terminal, `byecap` to leave. No browser, no server, no network.
-- `TsetlinMachine`, `TsetlinDemo` — Boolean-logic learning (Granmo): clauses of literals, voted by
-  Tsetlin automata, trained with Type I/II feedback. Pure integer/bitwise, interpretable, learns
-  non-linear concepts (proves XOR, which a single-layer perceptron cannot). The learning organ
-  (`tsetlin.cmd`).
-- `GeomindTsetlinDemo` — the bridge: the Tsetlin Machine learning on raw 10,240-bit HDC records,
-  with a held-out split. Honest finding: it *fits* anything (Cover's theorem makes a few points in
-  10k-D separable) but *generalises* poorly from a smeared holographic bundle — which is the
-  evidence that the next organ should be a recoverable encoding / resonator that hands the learner
-  features it can factor, not a bundle that smears them across every bit.
-- `ResonatorNetwork`, `ResonatorDemo` — the decomposition organ (Frady/Sommer): factor a bound
-  product `a⊕b⊕c…` back into its atoms by mutual cleanup, no enumeration (`resonator.cmd`).
-  Asynchronous bipolar update, random restarts, self-verifying (re-binds to check). Pure
-  integer/bitwise. Solid through ~4 factors (an object's attributes recover at 100%); degrades
-  gracefully as the hidden search space explodes. Higher capacity would need OLS weights (matrix
-  inversion = floating point), deliberately skipped to stay integer-only.
-- `SequenceWindow`, `SequenceDemo` — the arrow of time (`seq.cmd`): a 3-word window encoded with the
-  permutation operator ρ so order becomes part of the geometry (`window(A,B,C)` is quasi-orthogonal
-  to its reorderings). Any slot reads back by de-permute + Lexicon cleanup — 100% recovery at 500 /
-  5,000 / 20,000 words (flat), because each slot is recovered independently, not by joint search.
-  The 3-word span sits under the resonator's ~4-factor frustration ceiling. Foundation for the
-  sequence learner; not yet wired into the Brain.
-- `PropertyBasis` — the learned projection layer: single-pass online clustering in the hypervector
-  space that *discovers* shared properties (which words are the same kind of thing) with no labels,
-  then projects any vector to a clean one-hot property code. The "perception" step the crystal needs.
-- `SequenceGrammarDemo` — the kill-shot (`grammar.cmd`): a hidden XOR-parity grammar where words
-  carry a shared Hot/Cold geometry. Four learners on train / unseen-combo / novel-word:
-  COUNTER (n-gram) 100/48/44 (chance — XOR is flat); Tsetlin on RAW atoms 92/61/52 (can't
-  generalise, drowns in identities); Tsetlin on a GIVEN property basis 100/100/100; Tsetlin on a
-  LEARNED basis (`PropertyBasis` discovers 2 pure clusters from 16 unlabelled words) **100/100/100**.
-  The full three-stage reactor — perception → learned property basis → logic — generalises to
-  entirely novel words with nothing given. Proof of necessity: logic needs clean features first.
-- `ResonatorTsetlinDemo` — the loop closed (`proof.cmd`): encode objects as bound products, let the
-  resonator factor each back into clean atoms (36/36 exact), then feed those to the Tsetlin Machine.
-  Held-out generalisation jumps from 66.7% (Tsetlin on raw smeared bits) to 100% (Tsetlin on
-  recovered atoms) for both a linear and a non-linear concept — empirical proof that the bottleneck
-  was the encoding, and that decomposition is what makes the rule learnable.
-
-## Corpora
-
-`:read <path>` bulk-trains the voice (vocabulary + n-gram) without storing each line.
-Bootstrapped on the Book of Enoch (Charles 1917, public domain) — try
-`:gen and it came to pass`.
-```
+- `src/com/geomind/hdc/` — core (`Hypervector`, `Hyperspace`, `ItemMemory`, `SemanticMemory`,
+  `PropertyBasis`), modules (`HopfieldMemory`, `Homeostat`, `ResidueVSA`, `LetterGeometry`,
+  `DialogueAct`, `Chunks`, `Parser`, `SparseDistributedMemory`, `TsetlinMachine`, `ResonatorNetwork`),
+  the runtime (`Captain`, `Brain`, `SemanticReactor`), and per-module demos.
+- `corpus/` — training text (public-domain works). Large/derived corpora are git-ignored and rebuilt.
+- `*.cmd` — one launcher per module/demo, plus `allaboardcaptain`, `build`, `test`.
