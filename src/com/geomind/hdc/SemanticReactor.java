@@ -48,6 +48,8 @@ public final class SemanticReactor {
     private SyntaxMemory syntax;                                                 // grammar organ (POS-class legality), optional
     private boolean syntaxGate = true;                                           // toggle the POS-legality penalty (for A/B)
     private Chunks chunks;                                                        // chunk organ: emit recurring phrases intact (+6.4 attested-trigram)
+    private Parser parser;                                                        // unsupervised parser: head/dep structure for the intent field
+    private boolean useParserField = true;                                        // toggle structural head-weighting (for A/B)
     private DialogueAct.Act lastAct = DialogueAct.Act.STATEMENT;                 // dialogue-act organ: last input's act
     private int lastContentCount = 0;                                            // semantic-field organ: grounded content words last turn
 
@@ -124,6 +126,10 @@ public final class SemanticReactor {
     public void setSyntaxGate(boolean on) { syntaxGate = on; }
     public void enableChunks(Chunks c) { chunks = c; }
     public int chunkCount() { return chunks == null ? 0 : chunks.size(); }
+    public void enableParser(List<String> tokens) { parser = new Parser(tokens); }
+    public boolean hasParser() { return parser != null; }
+    public Parser.Tree parse(List<String> words) { return parser == null ? null : parser.parse(words); }
+    public void setParserField(boolean on) { useParserField = on; }
     public String lastAct() { return lastAct.name(); }
 
     /** Geometric similarity of two concepts' (corpus or locally-learned) fingerprints, or -1 if either
@@ -220,12 +226,19 @@ public final class SemanticReactor {
         // interfere, so the reply carries the CURRENT of the conversation, not just the last line.
         if (wake == null) wake = new int[sm.dimension()];
         for (int b = 0; b < wake.length; b++) wake[b] -= wake[b] >> 1;          // decay toward zero
+        // STRUCTURAL head-weighting: parse the input and boost the syntactic HEAD words (the ones that
+        // govern the most dependents), so the intent points at the head of the utterance, not a flat bag.
+        java.util.Map<String, Integer> headBoost = new HashMap<>();
+        if (useParserField && parser != null && content.size() >= 2) {
+            for (Parser.Arc a : parser.parse(content).arcs()) headBoost.merge(a.head(), 1, Integer::sum);
+        }
         for (String w : content) {
             Hypervector f = fingerprintFor(w);
             if (f == null) continue;
             // SURPRISAL weighting: rare/topical words (knights, soul) get mass; common glue (the, and)
             // loses gravitational pull -- so the field points at the TOPIC, not the structural centre.
             int wt = (int) Math.max(1, Math.round(30.0 / Math.sqrt(sm.frequency(w) + 1.0)));
+            wt *= (1 + headBoost.getOrDefault(w, 0));                            // structural head emphasis
             for (int b = 0; b < wake.length; b++) wake[b] += f.getBit(b) ? wt : -wt;
         }
         Hypervector fieldVec = signOf(wake);

@@ -123,8 +123,16 @@ public final class Captain {
                     return String.format("'%s' -> [%d-bit vector] -> '%s'  %s (slot0 conf %.2f)",
                             word, v.dimension(), back, back.equals(word) ? "exact" : "drift", lg.slotConfidence(v, 0));
                 }
+                case ":parse": {
+                    if (reactor == null || !reactor.hasParser()) return "(parser not loaded)";
+                    List<String> t = Tokenizer.tokenize(arg);
+                    if (t.isEmpty()) return "usage: :parse <a sentence>  (unsupervised constituency parse)";
+                    Parser.Tree tree = reactor.parse(t);
+                    return tree == null ? "(nothing to parse)"
+                            : tree.bracketed() + "   [head: " + tree.rootHead() + "]";
+                }
                 case ":help":
-                    return "commands: :why :mind :think :spell :field :dream :gen :stats  --  say byecap to leave";
+                    return "commands: :why :mind :think :parse :spell :field :dream :gen :stats  --  say byecap to leave";
                 default:
                     return "unknown command: " + cmd;
             }
@@ -157,6 +165,7 @@ public final class Captain {
             Chunks chunks = Chunks.load(chunkFile);
             if (chunks == null) { chunks = Chunks.induce(tokens, 800, 20, 4); chunks.save(chunkFile); }
             r.enableChunks(chunks);
+            r.enableParser(tokens); // unsupervised parser: structural head-weighting + :parse capability
             return r;
         } catch (Exception e) {
             return null;
