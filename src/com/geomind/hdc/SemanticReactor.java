@@ -47,6 +47,7 @@ public final class SemanticReactor {
     private int lastPreSettleRegion = -1;                                        // field's region before settling (the discriminative one)
     private SyntaxMemory syntax;                                                 // grammar organ (POS-class legality), optional
     private DialogueAct.Act lastAct = DialogueAct.Act.STATEMENT;                 // dialogue-act organ: last input's act
+    private int lastContentCount = 0;                                            // semantic-field organ: grounded content words last turn
 
     public SemanticReactor(SemanticMemory sm) { this.sm = sm; }
 
@@ -121,6 +122,26 @@ public final class SemanticReactor {
     public String lastAct() { return lastAct.name(); }
 
     /**
+     * Organ 5/6 -- GLOBAL WORKSPACE (Baars/Dehaene). Each organ places a salience "bid" for control of
+     * the turn; the highest bid is the coalition that "ignites" and is broadcast (the others are
+     * suppressed). This doesn't predict better -- it makes the organs' competition explicit and lets
+     * the dominant one steer, which is the integration/interpretability win. Returns the trace.
+     */
+    public String workspace() {
+        double dlg = lastAct == DialogueAct.Act.QUESTION ? 0.90 : lastAct == DialogueAct.Act.GREETING ? 0.70 : 0.20;
+        double attn = Math.min(1.0, lastSurprise * 2.0);              // surprise -> grounding/attention drive
+        double delib = lastSettledRegion >= 0 ? 0.50 : 0.0;           // deliberation engaged
+        double sem = Math.min(1.0, lastContentCount / 5.0);           // semantic field strength
+        double gram = syntax != null ? 0.40 : 0.0;                    // grammar constraint available
+        String[] names = {"dialogue-act", "attention", "deliberation", "semantic-field", "grammar"};
+        double[] bids = {dlg, attn, delib, sem, gram};
+        int win = 0; for (int i = 1; i < bids.length; i++) if (bids[i] > bids[win]) win = i;
+        StringBuilder sb = new StringBuilder("workspace bids:");
+        for (int i = 0; i < names.length; i++) sb.append(String.format("  [%s %.2f]", names[i], bids[i]));
+        return sb.append(String.format("%n   BROADCAST: %s wins -> steers this turn", names[win])).toString();
+    }
+
+    /**
      * Dreaming / consolidation: fold fragmented regions (fewer than {@code minMembers} words) into
      * their nearest coherent neighbour, then rebuild the transition statistics. This is the offline
      * pass that sharpens the map &mdash; replay-style cleanup, no new data. Returns regions before
@@ -181,6 +202,7 @@ public final class SemanticReactor {
         List<String> content = new ArrayList<>();
         for (String w : input) if (regionFor(w) >= 0) content.add(w);
         if (content.isEmpty()) return null;          // nothing known/learned to ground on -> abstain
+        lastContentCount = content.size();
         // THE FIELD ("thick of now"): a leaky integrator. Decay the wake (w -= w>>1, one shift), then
         // drop this turn's concepts in. sign(wake) is the live field vector -- recent turns linger and
         // interfere, so the reply carries the CURRENT of the conversation, not just the last line.

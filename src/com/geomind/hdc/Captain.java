@@ -97,6 +97,8 @@ public final class Captain {
                 }
                 case ":mind":
                     return reactor == null ? "(reactor not loaded)" : reactor.deliberation();
+                case ":workspace":
+                    return reactor == null ? "(reactor not loaded)" : reactor.workspace();
                 case ":think": {
                     if (reactor == null) return "(reactor not loaded)";
                     List<String> seed = Tokenizer.tokenize(arg);
