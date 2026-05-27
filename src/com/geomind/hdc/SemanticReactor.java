@@ -99,6 +99,11 @@ public final class SemanticReactor {
     public List<String> wordsIn(int r) { return regionWords.getOrDefault(r, List.of()); }
     public int regionOf(String w) { return wordRegion.getOrDefault(w, -1); }
 
+    /** Diagnostics for the last deliberation (for test harnesses / the attention loop). */
+    public double lastSurprise() { return lastSurprise; }
+    public int lastIters() { return lastIters; }
+    public int lastSettledRegion() { return lastSettledRegion; }
+
     /**
      * Dreaming / consolidation: fold fragmented regions (fewer than {@code minMembers} words) into
      * their nearest coherent neighbour, then rebuild the transition statistics. This is the offline
@@ -203,6 +208,83 @@ public final class SemanticReactor {
         java.util.Set<String> active = new java.util.HashSet<>();
         for (String w : input) if (!wordRegion.containsKey(w) && learned.containsKey(w)) active.add(w);
         return roll(new ArrayList<>(List.of(w2, w1)), n, active, focus, fieldVec);
+    }
+
+    /** One step in a train of thought: where it settled, how surprised it was, and what it did next. */
+    public record Thought(int region, double surprise, int iters, List<String> words, String move) {}
+
+    /**
+     * The attention control loop: surprise doesn't just deepen deliberation, it <b>directs what to
+     * think about next</b>. Starting from a seed, the mind settles into a region, then chooses its next
+     * probe by its own surprise:
+     * <ul>
+     *   <li><b>high surprise</b> (confused, far from any known thought) &rarr; <i>GROUND</i>: jump to the
+     *       prototype of the region nearest the current field, pulling toward sense.</li>
+     *   <li><b>middling surprise</b> (engaged) &rarr; <i>ASSOCIATE</i>: follow the strongest learned
+     *       region&rarr;region transition, drifting to the next related idea.</li>
+     *   <li><b>low surprise</b> (settled/familiar) &rarr; <i>STOP</i>: the thought has crystallized.</li>
+     * </ul>
+     * The result is a self-directed chain of regions &mdash; a train of thought, not a single reaction.
+     */
+    public List<Thought> think(List<String> seed, int maxSteps) {
+        List<Thought> trace = new ArrayList<>();
+        if (regions == null || thoughtSpace == null || K == 0) return trace;
+
+        int[] w = new int[sm.dimension()];
+        for (String word : seed) {
+            Hypervector f = fingerprintFor(word);
+            if (f == null) continue;
+            int wt = (int) Math.max(1, Math.round(30.0 / Math.sqrt(sm.frequency(word) + 1.0)));
+            for (int b = 0; b < w.length; b++) w[b] += f.getBit(b) ? wt : -wt;
+        }
+        Hypervector field = signOf(w);
+
+        List<Hypervector> protos = new ArrayList<>();
+        for (int p = 0; p < K; p++) protos.add(regions.prototype(p));
+        java.util.Set<Integer> visited = new java.util.HashSet<>();
+
+        for (int step = 0; step < maxSteps; step++) {
+            double surprise = Homeostat.surprise(field, protos);
+            int iters = 4 + (int) Math.round(surprise * 40);
+            HopfieldMemory.Settled s = thoughtSpace.settle(field, iters);
+            int reg = argmaxRegion(s.state());
+            List<String> ws = wordsIn(reg);
+            List<String> top = ws.isEmpty() ? List.of() : new ArrayList<>(ws.subList(0, Math.min(5, ws.size())));
+            visited.add(reg);
+
+            String move;
+            Hypervector next;
+            if (surprise < 0.30) {
+                trace.add(new Thought(reg, surprise, s.iterations(), top, "STOP (settled)"));
+                break;
+            } else if (surprise > 0.45) {
+                // GROUND: pull toward the nearest *known* region to make sense of the confusion.
+                int near = argmaxRegion(field);
+                move = "GROUND -> r" + near;
+                next = regions.prototype(near);
+            } else {
+                // ASSOCIATE: follow the strongest learned transition to an unvisited region.
+                int assoc = strongestTransition(reg, visited);
+                if (assoc < 0) { trace.add(new Thought(reg, surprise, s.iterations(), top, "STOP (no new link)")); break; }
+                move = "ASSOCIATE -> r" + assoc;
+                next = regions.prototype(assoc);
+            }
+            trace.add(new Thought(reg, surprise, s.iterations(), top, move));
+            field = next;
+        }
+        return trace;
+    }
+
+    /** Strongest learned region-&gt;region successor that hasn't been visited yet, or -1. */
+    private int strongestTransition(int from, java.util.Set<Integer> visited) {
+        int[] trans = regionBi.get(from);
+        if (trans == null) return -1;
+        int best = -1, bestCount = 0;
+        for (int r = 0; r < trans.length; r++) {
+            if (r == from || visited.contains(r)) continue;
+            if (trans[r] > bestCount) { bestCount = trans[r]; best = r; }
+        }
+        return best;
     }
 
     /**
