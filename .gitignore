@@ -18,3 +18,4 @@ corpus/me_dict_clean*.txt
 corpus/library_plus*.txt
 corpus/library_broad.txt
 corpus/broad/
+corpus/chatlog.txt
