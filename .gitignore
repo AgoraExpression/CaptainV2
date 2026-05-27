@@ -19,3 +19,4 @@ corpus/library_plus*.txt
 corpus/library_broad.txt
 corpus/broad/
 corpus/chatlog.txt
+corpus/chunks.txt

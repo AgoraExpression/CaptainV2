@@ -152,6 +152,11 @@ public final class Captain {
             // model only ever proposes attested transitions, so the gate never fires (GateDemo: gate
             // on==off, 100% attested word-bigrams). Unwired to avoid its boot cost. SyntaxMemory's POS
             // classes remain a validated representation (SyntaxDemo), just not used in generation.
+            // CHUNK ORGAN (measured +6.4 attested-trigram): load persisted chunks, else induce + save.
+            Path chunkFile = Path.of("corpus", "chunks.txt");
+            Chunks chunks = Chunks.load(chunkFile);
+            if (chunks == null) { chunks = Chunks.induce(tokens, 800, 20, 4); chunks.save(chunkFile); }
+            r.enableChunks(chunks);
             return r;
         } catch (Exception e) {
             return null;
