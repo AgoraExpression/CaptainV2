@@ -40,6 +40,7 @@ public final class SemanticReactor {
     private final Map<String, Hypervector> field = new HashMap<>();             // word -> fingerprint
     private final Map<String, int[]> learned = new HashMap<>();                 // OOV words learned live
     private int[] wake;                                                          // the field / "thick of now"
+    private final Deque<String> recentEmitted = new ArrayDeque<>();              // cross-turn refractory: bigrams spoken lately
     private int[] regionFreq;
     private HopfieldMemory thoughtSpace;                                         // V2: attractors = region prototypes
     private double lastSurprise; private int lastIters = -1; private int lastSettledRegion = -1;
@@ -103,7 +104,7 @@ public final class SemanticReactor {
 
     /** Clear the leaky-integrator field ("thick of now"). Use between independent probes so one
      *  turn's residue doesn't contaminate the next (e.g. a topic battery on a shared reactor). */
-    public void resetField() { wake = null; }
+    public void resetField() { wake = null; recentEmitted.clear(); }
 
     /** Diagnostics for the last deliberation (for test harnesses / the attention loop). */
     public double lastSurprise() { return lastSurprise; }
@@ -186,6 +187,7 @@ public final class SemanticReactor {
             for (int b = 0; b < wake.length; b++) wake[b] += f.getBit(b) ? wt : -wt;
         }
         Hypervector fieldVec = signOf(wake);
+        Hypervector preSettleVec = fieldVec;          // the DISCRIMINATIVE intent (anchor generation here)
         lastPreSettleRegion = argmaxRegion(fieldVec); // where the field points BEFORE the Hopfield settle
 
         // V2 DELIBERATION: settle the turbulent field into a coherent attractor BEFORE speaking.
@@ -219,7 +221,9 @@ public final class SemanticReactor {
         // only words taught this turn (present in input and learned, not from the corpus) may surface
         java.util.Set<String> active = new java.util.HashSet<>();
         for (String w : input) if (!wordRegion.containsKey(w) && learned.containsKey(w)) active.add(w);
-        return roll(new ArrayList<>(List.of(w2, w1)), n, active, focus, fieldVec);
+        // Anchor generation on the PRE-settle (discriminative) intent, not the hub-collapsed settled
+        // vector -- the anchor is the strongest term in choose(), so anchoring on the sink WAS the sink.
+        return roll(new ArrayList<>(List.of(w2, w1)), n, active, focus, preSettleVec);
     }
 
     /** One step in a train of thought: where it settled, how surprised it was, and what it did next. */
@@ -329,6 +333,8 @@ public final class SemanticReactor {
             if (next == null) break;
             out.add(next);
             usedBigrams.add(w1 + "|" + next);
+            recentEmitted.addLast(w1 + "|" + next);                 // cross-turn refractory memory
+            if (recentEmitted.size() > 40) recentEmitted.removeFirst();
             if (learned.containsKey(next)) spentLearned.add(next);
             recent.addLast(next);
             if (recent.size() > 8) recent.removeFirst();   // wider window than before
@@ -460,30 +466,50 @@ public final class SemanticReactor {
             if (!cand.containsKey(lw) && !spentLearned.contains(lw)) cand.put(lw, 2);
         if (cand.isEmpty()) return null;
 
-        int maxCount = 1; for (int v : cand.values()) maxCount = Math.max(maxCount, v);
         int[] prior = regionPrior(w2, w1);
         int maxPrior = 1; for (int v : prior) maxPrior = Math.max(maxPrior, v);
         int rPrev = regionFor(w1);
         int[] legalFrom = (rPrev >= 0) ? regionBi.get(rPrev) : null; // CCG-lite: attested successors
 
+        // INVERSE-PROBABILITY FLUENCY (Zhang et al. 2021): a continuation's weight is its context count
+        // divided by sqrt(global frequency) -- so a word that is merely globally common (the worn
+        // "warriors/warden" corpus groove) is docked, while a word SPECIFICALLY predicted by this
+        // context survives. This is what stops the medieval groove from winning every roll.
+        Map<String, Double> wflu = new HashMap<>();
+        double maxFlu = 1e-9;
+        for (Map.Entry<String, Integer> e : cand.entrySet()) {
+            double v = e.getValue() / Math.sqrt(sm.frequency(e.getKey()) + 1.0);
+            wflu.put(e.getKey(), v);
+            if (v > maxFlu) maxFlu = v;
+        }
+
+        // recent fingerprints, for the geometric degeneration penalty (contrastive search, Su 2022)
+        List<Hypervector> recentFps = new ArrayList<>();
+        for (String rw : recent) { Hypervector rf = fingerprintFor(rw); if (rf != null) recentFps.add(rf); }
+
         String best = null; double bestScore = Double.NEGATIVE_INFINITY;
         for (Map.Entry<String, Integer> e : cand.entrySet()) {
             String c = e.getKey();
-            double fluency = (double) e.getValue() / maxCount;          // normalized [0,1] -- caps frequency
+            double fluency = wflu.get(c) / maxFlu;                       // normalized [0,1], inverse-prob
             int r = regionFor(c);
             double logic = (r >= 0) ? (double) prior[r] / maxPrior : 0;  // normalized [0,1]
+            Hypervector f = fingerprintFor(c);
             double anchorTerm = 0;
-            if (anchor != null) {
-                Hypervector f = fingerprintFor(c);
-                if (f != null) anchorTerm = clamp01((f.similarity(anchor) - 0.5) / 0.25); // 0.5->0, 0.75->1
-            }
+            if (anchor != null && f != null) anchorTerm = clamp01((f.similarity(anchor) - 0.5) / 0.25);
             double score = 1.0 * fluency + 1.3 * anchorTerm + 0.4 * logic;
             if (!focus.isEmpty() && r >= 0 && focus.contains(r)) score += 0.3;
             // CCG-lite: gently penalize a category transition the corpus never attested (soft, no funnel)
-            boolean illegal = legalFrom != null && r >= 0 && legalFrom[r] == 0;
-            if (illegal) score -= 0.8;
-            if (recent.contains(c)) score -= 3.0;                        // word-level anti-repeat
-            if (usedBigrams.contains(w1 + "|" + c)) score -= 4.0;        // multi-word anti-repeat
+            if (legalFrom != null && r >= 0 && legalFrom[r] == 0) score -= 0.8;
+            // GEOMETRIC DEGENERATION PENALTY (SimCTG): dock a candidate by how close it sits, in HDC
+            // space, to anything said recently -- catches near-synonym grooves, not just exact repeats.
+            if (f != null && !recentFps.isEmpty()) {
+                double maxSim = 0;
+                for (Hypervector rf : recentFps) maxSim = Math.max(maxSim, f.similarity(rf));
+                score -= 1.5 * clamp01((maxSim - 0.5) / 0.25);
+            }
+            if (recent.contains(c)) score -= 3.0;                        // word-level anti-repeat (exact)
+            if (usedBigrams.contains(w1 + "|" + c)) score -= 4.0;        // multi-word anti-repeat (this turn)
+            if (recentEmitted.contains(w1 + "|" + c)) score -= 2.5;      // cross-turn refractory
             if (score > bestScore) { bestScore = score; best = c; }
         }
         return best;
