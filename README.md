@@ -93,6 +93,11 @@ several were measured and rejected. Numbers are held-out or capacity measurement
   (Magerman–Marcus lineage) with surprisal-based head assignment → head→dependent arcs. Deterministic,
   integer, no neural net. Recovers 8/10 known constituents; its head-weighting of the intent field is
   measured non-destructive and mildly beneficial (+1 distinct topic region in the A/B).
+- **Global Workspace** (Baars/Dehaene), **functional**. Each module places a salience bid for control
+  of the turn; the winning coalition is broadcast and **actually re-weights generation** (a dialogue-act
+  win commits harder to the answer topic; a semantic-field/attention win holds generation nearer the
+  topical/grounded intent). Measured A/B: reply on-topic rate **26.8% with vs 21.7% without (+5.1
+  points)**. The `:workspace` command reports the live bids for transparency.
 - **Local Hebbian learning.** A novel word accumulates the bundled fingerprints of its neighbours —
   local, no-gradient, persistent few-shot grounding.
 
@@ -104,10 +109,11 @@ several were measured and rejected. Numbers are held-out or capacity measurement
 - **VSA dependency-arc binding** and **heteroassociative sequence chains**: a single vector holds a
   sentence's role→filler structure (14+ arcs at 100%) and its word order (≈20-item replay > 92%).
 
-**Diagnostic / inspection modules (callable, do not arbitrate generation):**
-- **Global Workspace** (`:workspace`): reports which module would win control of a turn (transparency).
-- **Attention loop** (`:think`): a surprise-directed reasoning trace.
-- Letter-geometry (`:spell`) and the parser (`:parse`) are also exposed as commands.
+**Diagnostic / inspection commands (callable for transparency):**
+- **Attention loop** (`:think`): a surprise-directed reasoning trace (also a functional module, here
+  exposed for inspection).
+- `:why` (next-word rationale), `:mind` (last deliberation), `:workspace` (live module bids),
+  `:spell` (letter-geometry round-trip), `:parse` (constituency parse), `:field`, `:dream`, `:stats`.
 
 **Measured and rejected (kept as honest negative results):**
 reservoir computing and a predictive-coding hierarchy (no gain over the order-1 baseline — the
@@ -118,7 +124,7 @@ FlyHash and mean-centering read-outs (inert in a quasi-orthogonal space).
 
 ## 5. Quantified results
 
-Acceptance & regression suite (`test.cmd`, 19 assertions, each vs a numeric threshold):
+Acceptance & regression suite (`test.cmd`, 20 assertions, each vs a numeric threshold):
 
 | Capability | Metric | Result |
 |---|---|---|
@@ -134,8 +140,10 @@ Acceptance & regression suite (`test.cmd`, 19 assertions, each vs a numeric thre
 | Abstention | gibberish → abstain; known → answer | holds |
 | Dialogue-act | question → non-echoing answer | holds |
 | Parser / chunks | constituency parse; chunk induction | holds |
+| Head-weighting A/B | parser-on vs off (distinct topic regions) | **6 > 5** |
+| Global Workspace A/B | reply on-topic rate, functional on vs off | **26.8% > 21.7%** |
 | Robustness | empty / gibberish / 500-word / numeric / punctuation | no crash |
-| **Total** | | **19 / 19 pass** |
+| **Total** | | **20 / 20 pass** |
 
 ---
 
