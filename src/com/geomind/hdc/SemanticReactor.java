@@ -99,6 +99,10 @@ public final class SemanticReactor {
     public List<String> wordsIn(int r) { return regionWords.getOrDefault(r, List.of()); }
     public int regionOf(String w) { return wordRegion.getOrDefault(w, -1); }
 
+    /** Clear the leaky-integrator field ("thick of now"). Use between independent probes so one
+     *  turn's residue doesn't contaminate the next (e.g. a topic battery on a shared reactor). */
+    public void resetField() { wake = null; }
+
     /** Diagnostics for the last deliberation (for test harnesses / the attention loop). */
     public double lastSurprise() { return lastSurprise; }
     public int lastIters() { return lastIters; }

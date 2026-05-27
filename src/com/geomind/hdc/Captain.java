@@ -34,8 +34,9 @@ public final class Captain {
         System.out.flush();
         SemanticReactor reactor = trainReactor();
         if (reactor != null) reactor.loadLearned(learned);
+        LetterGeometry lg = new LetterGeometry(new Hyperspace(20260526L)); // the spinal cord: text from geometry
         System.out.println(reactor != null ? "ready (" + reactor.regionCount() + " property regions)." : "ready (n-gram only).");
-        System.out.println("  talk to it. commands: :why <words>  :field  :dream  :gen <seed>  :stats");
+        System.out.println("  talk to it. commands: :why <words>  :think <words>  :spell <word>  :field  :dream  :gen <seed>  :stats");
         System.out.println("  say  byecap  to leave (it saves on the way out).");
         System.out.println();
 
@@ -46,7 +47,7 @@ public final class Captain {
             line = line.strip();
             if (line.isEmpty()) { System.out.print("  you> "); System.out.flush(); continue; }
             if (line.equalsIgnoreCase("byecap") || line.equals(":quit")) break;
-            System.out.println("  cap> " + dispatch(line, brain, reactor, learned));
+            System.out.println("  cap> " + dispatch(line, brain, reactor, learned, lg));
             System.out.println();
             System.out.print("  you> "); System.out.flush();
         }
@@ -57,7 +58,7 @@ public final class Captain {
         System.out.println("  cap> fair winds. (memory saved)");
     }
 
-    private static String dispatch(String input, Brain brain, SemanticReactor reactor, Path learned) {
+    private static String dispatch(String input, Brain brain, SemanticReactor reactor, Path learned, LetterGeometry lg) {
         if (!input.startsWith(":")) {
             brain.ingest(input); // keep the n-gram brain learning too
             if (reactor == null) return orElse(brain.respond(input), "(still learning -- say more)");
@@ -96,8 +97,32 @@ public final class Captain {
                 }
                 case ":mind":
                     return reactor == null ? "(reactor not loaded)" : reactor.deliberation();
+                case ":think": {
+                    if (reactor == null) return "(reactor not loaded)";
+                    List<String> seed = Tokenizer.tokenize(arg);
+                    if (seed.isEmpty()) return "usage: :think <a few words>  (a self-directed train of thought)";
+                    List<SemanticReactor.Thought> trace = reactor.think(seed, 6);
+                    if (trace.isEmpty()) return "(nothing to think about there yet)";
+                    StringBuilder sb = new StringBuilder("train of thought:");
+                    int step = 1;
+                    for (SemanticReactor.Thought t : trace) {
+                        sb.append(String.format("%n   %d. region %d {%s} surprise %.2f -> %s",
+                                step++, t.region(), String.join(", ", t.words()), t.surprise(), t.move()));
+                    }
+                    return sb.toString();
+                }
+                case ":spell": {
+                    // The spinal cord: encode the word to a hypervector, then read it BACK out of pure
+                    // geometry. Nothing about the word is stored as a string -- it IS its position.
+                    String word = LetterGeometry.normalize(arg.split("\\s+")[0]);
+                    if (word.isEmpty()) return "usage: :spell <word>  (round-trips it through pure geometry)";
+                    Hypervector v = lg.encode(word);
+                    String back = lg.decode(v);
+                    return String.format("'%s' -> [%d-bit vector] -> '%s'  %s (slot0 conf %.2f)",
+                            word, v.dimension(), back, back.equals(word) ? "exact" : "drift", lg.slotConfidence(v, 0));
+                }
                 case ":help":
-                    return "commands: :why :mind :field :dream :gen :stats  --  say byecap to leave";
+                    return "commands: :why :mind :think :spell :field :dream :gen :stats  --  say byecap to leave";
                 default:
                     return "unknown command: " + cmd;
             }

@@ -52,6 +52,7 @@ public final class ScaleDemo {
         System.out.println("TOPIC BATTERY  (does each topic settle on its own region?):");
         java.util.Map<Integer,Integer> hits = new java.util.HashMap<>();
         for (String[] t : topics) {
+            r.resetField(); // independent probe: don't let the previous topic's field bleed in
             String reply = r.respond(new ArrayList<>(List.of(t)), 22);
             int reg = r.lastSettledRegion();
             hits.merge(reg, 1, Integer::sum);
